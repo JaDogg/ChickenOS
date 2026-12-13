@@ -1,0 +1,354 @@
+/* Macro synth engine — VA + FM + noise, one voice (SmplTrek 3.2.174).
+ *
+ * Freestanding C, no libc, no division, no heap, no BSS reliance — the
+ * same rules as the other Enaga builds (Enaga flag recipe +
+ * -fno-zero-initialized-in-bss). This is a LIBRARY module: it defines no
+ * _start, no entry shim and no hooks. The EXTRA launcher's payload calls
+ * into it (draw the synth pages, pad note on/off, render begin/step).
+ *
+ * DSP is the vendored Enaga C library (src/vendor/enaga/):
+ *   enaga_oscillator_add / _sync_add — VA PolyBLEP oscillators
+ *   enaga_sin_turns / enaga_semitones / enaga_reciprocal — FM + pitch
+ *   enaga_noise_add / enaga_xorshift — white noise
+ *   enaga_svf_* / enaga_biquad_* — filter (SVF 12/24 dB, RBJ biquad)
+ *   enaga_envelope_* — the three ADSRs (one-pole)
+ *   enaga_mix / enaga_mix_product / enaga_soft_clip_buffer /
+ *     enaga_tanh_buffer — combine helpers + drive
+ *   enaga_compressor_* / enaga_limiter_* — dynamics
+ *   enaga_float_to_int16 — output conversion
+ *
+ * The config is one flat 0-127 parameter space (the Woovebox unified-
+ * parameter idea, our own flavour): every parameter is a u8 in
+ * ms_config_t, and ms_param_ptrs[] points at each one so BREED and
+ * MUTATE can walk the whole voice without knowing the field names.
+ */
+
+#ifndef MACRO_SYNTH_H
+#define MACRO_SYNTH_H
+
+#include <stdint.h>
+
+#include <enaga/dsp.h>
+
+typedef unsigned int u32;
+typedef int i32;
+typedef unsigned short u16;
+typedef unsigned char u8;
+#define CHICKEN_HAVE_U8
+
+/* --- constants --- */
+#define MS_RATE 48000u
+#define MS_BLOCK_FRAMES 4096u
+#define MS_BLOCKS_PER_VISIT 2u /* 8192 frames per draw visit, as V1 */
+#define MS_SECS_MIN 1u
+#define MS_SECS_MAX 10u
+#define MS_SECS_DEFAULT 2u
+#define MS_MAGIC 0x4D43524Fu /* "MCRo" — macro render magic */
+#define MS_CONFIG_SLOTS 8u
+#define MS_PAD_COUNT 15u
+
+/* C major, octaves 4+5, pads 0-14: C4..C6 (2 octaves + 1 note). */
+static const u8 MS_PAD_NOTES[MS_PAD_COUNT] = {
+    60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84
+};
+
+/* --- combine modes (our own set; Woovebox algorithms are the inspiration) --- */
+enum {
+    MS_COMBINE_SUM = 0,  /* va + fm + nz */
+    MS_COMBINE_FOLD,     /* va/nz modulate the FM carrier frequency */
+    MS_COMBINE_RING,     /* va * fm, then + nz */
+    MS_COMBINE_AMIX,     /* va amplitude-modulated by |fm| */
+    MS_COMBINE_XOR,      /* sign-XOR of va and fm */
+    MS_COMBINE_SYNC,     /* hard sync: VA restarts on the FM carrier wrap */
+    MS_COMBINE_GATE,     /* va muted while |fm| exceeds the threshold */
+    MS_COMBINE_FLIP,     /* va inverted while |fm| exceeds the threshold */
+    MS_COMBINE_WARP,     /* fm scales the VA phase increment */
+    MS_COMBINE_COUNT
+};
+
+/* --- filter types --- */
+enum {
+    MS_FILT_LP12 = 0,
+    MS_FILT_LP24,
+    MS_FILT_BP12,
+    MS_FILT_BP24,
+    MS_FILT_HP12,
+    MS_FILT_HP24,
+    MS_FILT_NOTCH,
+    MS_FILT_PEAK,
+    MS_FILT_COUNT
+};
+
+/* --- VA waves (Enaga wave ids) --- */
+enum { MS_WAVE_SAW = 0, MS_WAVE_PULSE, MS_WAVE_TRI, MS_WAVE_SINE };
+
+/* --- LFO waves --- */
+enum { MS_LFO_SINE = 0, MS_LFO_TRI, MS_LFO_SAW, MS_LFO_SQR, MS_LFO_NOISE };
+
+/* --- LFO destinations --- */
+enum { MS_LFO_DEST_PITCH = 0, MS_LFO_DEST_AMP, MS_LFO_DEST_CUTOFF };
+
+/* --- the config: one flat 0-127 space, grouped by page --- */
+typedef struct {
+    /* VA page 1 */
+    u8 va_wave;    /* 0-3: saw/pulse/tri/sine */
+    u8 va_stack;   /* 0-3: 1/2/3/7 detuned saws */
+    u8 va_detune;  /* 0-127: -50..+50 cents, 64 = centre */
+    u8 va_level;   /* 0-127 */
+    /* VA page 2 */
+    u8 va_pulsew;  /* 0-127: pulse width 5-95% */
+    u8 va_sync;    /* 0/1: hard sync to the FM carrier */
+    u8 va_sub;     /* 0-2: sub sine off / follows VA / follows FM */
+    u8 va_glide;   /* 0-127: portamento, ms */
+    /* FM page 1 */
+    u8 fm_ratio;   /* 0-2: carrier:modulator 1/2/3 */
+    u8 fm_index;   /* 0-127: 0-8 */
+    u8 fm_level;   /* 0-127 */
+    u8 fm_fdbk;    /* 0-127: feedback 0-0.9 */
+    /* FM page 2 */
+    u8 fm_wave;    /* 0-1: sine/square modulator */
+    u8 fm_detune;  /* 0-127: -50..+50 cents */
+    u8 fm_modlvl;  /* 0-127: modulator level */
+    u8 fm_4op;     /* reserved: 4-operator mode (v2), reads as 0 in v1 */
+    /* NOISE page */
+    u8 nz_type;    /* 0-1: white / dark (extra LP) */
+    u8 nz_level;   /* 0-127 */
+    u8 nz_lpcut;   /* 0-127: noise LP cutoff */
+    u8 nz_tone;    /* 0-127: noise tone (HP pre-filter) */
+    /* MIX page 1 */
+    u8 mix_va;     /* 0-127 */
+    u8 mix_fm;     /* 0-127 */
+    u8 mix_nz;     /* 0-127 */
+    u8 mix_combine; /* 0-8: combine mode */
+    /* MIX page 2 */
+    u8 mix_camt;   /* 0-127: combine amount / threshold */
+    u8 mix_drive;  /* 0-127: saturation drive */
+    u8 mix_width;  /* 0-127: stereo width (v1: mono duplicated; width is a later step) */
+    u8 mix_master; /* 0-127 */
+    /* FILTER page 1 */
+    u8 flt_type;   /* 0-7: filter type */
+    u8 flt_cut;    /* 0-127: cutoff 20 Hz-18 kHz, log */
+    u8 flt_reso;   /* 0-127: Q 0.707-8 */
+    u8 flt_keytrk; /* 0-127: key-track 0-100% */
+    /* FILTER page 2 */
+    u8 flt_fegd;   /* 0-127: FEG depth, semitones */
+    u8 flt_lforate; /* 0-127: FLFO rate, BPM fractions */
+    u8 flt_lfod;   /* 0-127: FLFO depth, semitones */
+    u8 flt_c2d;    /* 0-127: cutoff-to-AEG-decay feed */
+    /* ENV pages: AEG / FEG / MEG, each A/D/S/R */
+    u8 aeg_a, aeg_d, aeg_s, aeg_r;
+    u8 feg_a, feg_d, feg_s, feg_r;
+    u8 meg_a, meg_d, meg_s, meg_r;
+    /* ENV page 4: depths + velocity */
+    u8 aeg_depth;  /* 0-127: <64 exponential, >64 linear (Woovebox depth rule) */
+    u8 feg_depth;
+    u8 meg_depth;
+    u8 env_vel;    /* 0-127: velocity sensitivity */
+    /* LFO pages: PLFO / ALFO / FLFO, each wave/rate/depth/dest */
+    u8 plfo_wave, plfo_rate, plfo_depth, plfo_dest;
+    u8 alfo_wave, alfo_rate, alfo_depth, alfo_dest;
+    u8 flfo_wave, flfo_rate, flfo_depth, flfo_dest;
+    /* OSC page 3 */
+    u8 oct;        /* 0-6: octave shift -3..+3, 3 = none (applied to the played note) */
+    /* DNA pages */
+    u8 dna_save;   /* slot to save the live config to */
+    u8 dna_load;   /* slot to load into the live config */
+    u8 dna_brda;   /* breed parent A slot */
+    u8 dna_brdb;   /* breed parent B slot */
+    u8 dna_mutate; /* 0-127: mutation amount */
+    u8 dna_evolve; /* 0/1: evolve on re-arm / new note */
+    u8 dna_seed;   /* seed display (the live seed, low byte) */
+    /* RENDER page */
+    u8 rnd_pitch;  /* render pitch, MIDI note (last auditioned pad note) */
+    u8 rnd_secs;   /* 1-10 seconds */
+    u8 rnd_name;   /* placeholder: the filename lives in ms_name[] */
+    /* vector LFOs (sine, tempo synced, phase reset per note) */
+    u8 vec_xdepth; /* signed, 64 = off */
+    u8 vec_xrate;  /* lfo_beats[rate >> 4] */
+    u8 vec_ydepth; /* signed, 64 = off; Y runs 90 degrees ahead of X */
+    u8 vec_yrate;
+    u8 vec_xwave;  /* 0 SIN 1 TRI 2 SAW 3 RANDOM */
+    u8 vec_ywave;
+} ms_config_t;
+
+/* Number of breedable/mutable parameters: every u8 in the config above. */
+#define MS_PARAM_COUNT 81u
+
+/* --- render states --- */
+enum {
+    MS_R_IDLE = 0,
+    MS_R_ARMED,
+    MS_R_RENDERING,
+    MS_R_DONE,
+    MS_R_ERROR,
+    MS_R_OVERWRITE_ASK /* waiting on the overwrite popup */
+};
+
+/* --- the voice: DSP state for one note --- */
+typedef struct {
+    /* source phases */
+    enaga_oscillator va_osc[7]; /* VA stack: up to 7 detuned saws */
+    enaga_oscillator fm_car;
+    enaga_oscillator fm_mod;
+    uint32_t noise_state;
+    float fm_prev;      /* FM feedback memory */
+    float sync_carry;   /* enaga_oscillator_sync_add carry */
+    u32 sub_phase;      /* sub sine phase (32-bit fraction of a turn) */
+    /* filter */
+    enaga_svf svf1, svf2;
+    enaga_svf_coefficients svf_c;
+    enaga_biquad bq;
+    enaga_biquad_coefficients bq_c;
+    enaga_one_pole nz_lp;
+    /* envelopes */
+    enaga_envelope aeg, feg, meg;
+    enaga_envelope_shape aeg_s, feg_s, meg_s;
+    /* LFOs */
+    enaga_oscillator plfo, alfo, flfo;
+    uint32_t lfo_noise_state;
+    float lfo_hold[3];  /* S&H held values: PLFO/ALFO/FLFO */
+    /* dynamics */
+    enaga_compressor comp;
+    enaga_limiter lim;
+    enaga_dc_blocker dc;
+    /* pitch / gate */
+    u8 note;            /* sounding MIDI note */
+    u8 vel;             /* velocity 0-127 */
+    u8 gate;            /* 1 = held, 0 = released */
+    float glide_from;   /* glide start pitch (semitones) */
+    float glide_pos;    /* glide position 0-1 */
+    float dt_va, inv_dt_va, dt_fm, dt_mod;
+    u32 dp_va, dp_fm, dp_mod;
+} ms_voice_t;
+
+/* --- the render job: chunked file render state --- */
+typedef struct {
+    u32 magic;
+    u32 state;
+    u32 frames_total;   /* seconds * 48000 */
+    u32 frame_in_file;
+    u32 block_idx;
+    u32 blocks_total;
+    void *fil;
+    u32 err;
+    u32 wr_count;
+    u8 size_buf[4];
+    char filename[13];  /* "MS_C4.wav" + NUL (8.3 + .wav) */
+    char path[40];      /* "SmplTrek/Pool/Audio/" + 8-char base + ".wav" + NUL (33) */
+    u8 name_base[9];    /* editable 8-char base, NUL-terminated */
+    u8 name_cursor;     /* filename pane cursor 0-7 */
+    u8 overwrite_ask;   /* 1 = popup is showing */
+    char status[20];    /* status line the launcher draws ("RENDER 03/24", "DONE", "ERR") */
+    u8 kit;             /* 1 = STK kit job (15 pads rendered into one .stk) */
+    u8 kit_pad;         /* pad being rendered 0-14 */
+    u8 kit_notes[15];   /* MIDI note rendered into each pad */
+} ms_render_t;
+
+/* --- STK kit from a WAV (48 kHz 16-bit PCM, mono or stereo) --- */
+typedef struct {
+    u32 data_off;   /* byte offset of the sample data in the file */
+    u32 frames;
+    u8 ch;          /* 1 or 2 */
+    u8 on;          /* 1 = ms_kit_begin uses this file instead of the synth */
+    u8 slices;      /* 0 = repitch the whole file; else pad p plays cut[p]..cut[p+1] */
+    u32 cut[16];
+    char path[192];
+} ms_wav_src_t;
+extern ms_wav_src_t ms_wav;
+extern u8 ms_kit_choke;
+
+/* --- audition ring: rendered audition blocks waiting for the audio path --- */
+#define MS_RING_FRAMES 6144u /* 24 KiB in .smfdata (NOLOAD) */
+#define MS_RING_TARGET 4096u /* keep this many frames buffered */
+#define MS_RING_MAX_BLOCKS 3u /* 1024-frame blocks rendered per draw visit */
+typedef struct {
+    u32 write;                 /* frames written (monotonic) */
+    u32 read;                  /* frames consumed by the audio hook */
+    u8 active;                 /* 1 = a pad is held, ring is being fed */
+} ms_ring_t;
+
+/* --- API: config --- */
+void ms_config_defaults(ms_config_t *c);
+void ms_config_copy(ms_config_t *dst, const ms_config_t *src);
+/* The flat 0-127 array BREED/MUTATE walk: byte offsets of each
+ * parameter inside ms_config_t (offsetof), defined in macro_synth.c.
+ * MS_PARAM(c, i) is the i-th parameter of config c. */
+extern const u16 ms_param_offsets[MS_PARAM_COUNT];
+#define MS_PARAM(c, i) (*(u8 *)((char *)(c) + ms_param_offsets[i]))
+
+/* --- API: vector layer (see macro_synth.c) --- */
+extern u8 ms_vec_edit;
+extern u8 ms_vec_x, ms_vec_y;
+void ms_vec_begin(u8 note, u8 vel, u8 q, u8 live);
+void ms_vec_render(u32 n);
+void ms_vec_release(void);
+u32 ms_vec_idle(void);
+void ms_vec_commit(void);
+void ms_vec_load_edit(void);
+void ms_vec_set_edit(u8 j);
+void ms_vec_init(void);
+
+/* --- API: DNA (our flavour of the Woovebox dnA idea) --- */
+void ms_breed(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
+              u8 blend, uint32_t *seed);
+void ms_mutate(ms_config_t *c, u8 amount, uint32_t *seed);
+void ms_slot_save(u8 slot, const ms_config_t *c);
+void ms_slot_load(u8 slot, ms_config_t *c);
+
+/* --- API: voice --- */
+void ms_voice_init(ms_voice_t *v, const ms_config_t *c, u8 note, u8 vel);
+void ms_note_on(u8 note, u8 vel);
+void ms_note_off(u8 note);
+/* Render n frames of the voice at its current note into out (mono float).
+ * Used by both the audition ring feed and the file render. */
+void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n);
+/* One audition block per draw visit while a pad is held; feeds the ring. */
+void ms_audition_step(void);
+/* Peak absolute sample of the unread ring, in thousandths. A reader so the
+ * ring stores survive -O2, and so a host can check audition without audio. */
+u32 ms_audition_peak(void);
+/* Add unread audition frames into a stereo block and advance the read
+ * cursor. The stock FX process slot that should call this is not pinned. */
+void ms_audition_mix(float *out_l, float *out_r, u32 frames);
+
+/* --- API: render to WAV (chunked, V1's state machine generalised) --- */
+void ms_render_init(void);
+void ms_render_arm_defaults(void);
+/* Build the default filename for a pitch: "MS_C4.wav" (S = sharp). */
+void ms_default_filename(u8 note, char *out13);
+/* Start an export: arms the job and, if the file exists, raises the
+ * overwrite popup (state MS_R_OVERWRITE_ASK) instead of writing. */
+void ms_render_begin(const ms_config_t *c);
+/* One draw visit's work: up to MS_BLOCKS_PER_VISIT blocks of 4096 frames.
+ * Returns the render state (MS_R_*). */
+u32 ms_render_step(void);
+void ms_render_abort(void);
+/* STK kit: render the synth at notes[0..14] (nv 3: triads, 3rds at [15..29],
+ * 5ths at [30..44]) into SmplTrek/Pool/Kit/<name>.stk
+ * (name from the filename pane). Same states/overwrite popup as the WAV render. */
+void ms_kit_begin(const u8 *notes, u32 nv);
+/* The overwrite popup's answers, called by the launcher's key hook. */
+void ms_overwrite_confirm(void); /* user pressed OK: unlink + write */
+void ms_overwrite_cancel(void);  /* user pressed CLR: back to the filename pane */
+/* Filename pane: move the cursor, change the character at the cursor. */
+void ms_param_hash4(char *out4);
+void ms_name_set(const char *s);
+void ms_name_cursor_left(void);
+void ms_name_cursor_right(void);
+void ms_name_char_up(void);
+void ms_name_char_down(void);
+/* File-exists check, plugged in by the launcher once D-exp-1 is answered.
+ * Default (NULL): assume the file exists, so the popup always shows.
+ * The launcher requirement is the same rule for VA_C4.wav etc. */
+typedef u32 (*ms_file_exists_fn)(const char *path);
+void ms_set_file_exists_fn(ms_file_exists_fn fn);
+
+/* --- API: accessors for the launcher UI --- */
+extern ms_config_t ms_cfg;       /* the live config */
+extern ms_voice_t ms_voice;     /* the live voice */
+extern ms_render_t ms_render;   /* the render job */
+extern ms_ring_t ms_ring;       /* the audition ring */
+void ms_audition_clear(void);   /* silence: empty the ring and its samples */
+extern ms_config_t ms_slots[MS_CONFIG_SLOTS]; /* saved configs */
+
+#endif

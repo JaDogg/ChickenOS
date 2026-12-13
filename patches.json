@@ -1,0 +1,19 @@
+{
+  "payload_load": "0xc3f00000",
+  "payload_limit": "0xc3f20000",
+  "cave_base": "0xc16ffaa0",
+  "string": {
+    "feature": "launcher",
+    "offset": 1850497,
+    "old_hex": "494e464f524d4154494f4e00",
+    "new_hex": "436869636b656e204f530000",
+    "reason": "SYSTEM MENU INFORMATION to Chicken OS"
+  },
+  "hooks": [
+    {"feature": "launcher", "install": true, "kind": "vtable_slot", "ram": "0xc16c5374", "old": "0xc1666da0", "entry": "stub_draw", "note": "AppSystemInfo slot 15 draw"},
+    {"feature": "launcher", "install": true, "kind": "vtable_slot", "ram": "0xc16c5370", "old": "0xc1666db4", "entry": "stub_body", "note": "AppSystemInfo slot 14 body"},
+    {"feature": "launcher", "install": true, "kind": "vtable_slot", "ram": "0xc16c5348", "old": "0xc1667100", "entry": "stub_key", "note": "AppSystemInfo slot 4 keys"},
+    {"feature": "launcher", "install": true, "kind": "vtable_slot", "ram": "0xc16c5354", "old": "0xc16a6500", "entry": "stub_knob", "note": "AppSystemInfo slot 7 encoders"},
+    {"feature": "launcher", "install": true, "kind": "vtable_slot", "ram": "0xc16c5358", "old": "0xc16a6480", "entry": "stub_pad", "note": "AppSystemInfo slot 8 pads"}
+  ]
+}

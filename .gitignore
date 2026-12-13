@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+build/
+firmware/*
+!firmware/.keep
+!firmware/README.md
+toolchain/tic6x/
+toolchain/binutils-build/
+toolchain/gcc-build/

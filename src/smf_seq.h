@@ -1,0 +1,20 @@
+#ifndef CHICKEN_SMF_SEQ_H
+#define CHICKEN_SMF_SEQ_H
+#include "smf_format.h"
+/* Live sequence export (V2). One slot per DRUM/INST track, in track order. */
+#define SEQ_KINDS 8u /* max tracks; "kind" args below are track slots */
+#define SEQ_COUNT 16u
+/* Read the live track table; returns number of DRUM/INST tracks. */
+unsigned seq_scan(void);
+/* Tracks found by seq_scan (0..SEQ_KINDS). */
+unsigned seq_track_count(void);
+unsigned seq_track_inst(unsigned t);          /* 1 = INST, 0 = DRUM */
+unsigned seq_file_stem(unsigned t, char *out); /* <= 5 chars, returns length */
+const char *seq_track_name(unsigned t);       /* 4 chars A-Z0-9_, NUL-terminated */
+/* Notes in (kind, seq), 0 if none/not found. */
+unsigned seq_note_count(unsigned kind, unsigned seq);
+/* Fill ev (cap entries); returns events written. *notes gets note count. */
+unsigned seq_events(unsigned kind, unsigned seq, SmfEvent *ev, unsigned cap, unsigned *notes);
+/* First (kind,seq) with notes at/after the given start; returns 1 if found. */
+unsigned seq_first_used(unsigned *kind, unsigned *seq);
+#endif

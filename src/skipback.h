@@ -1,0 +1,26 @@
+/* Skipback: ring buffer of the last SB_SECS of rendered output -> WAV. */
+#ifndef SKIPBACK_H
+#define SKIPBACK_H
+
+#define SB_RATE 48000u
+#define SB_SECS 16u
+#define SB_FRAMES (SB_SECS * SB_RATE)
+#define SB_BYTES (SB_FRAMES * 4u) /* stereo int16 */
+
+/* HELD: disarmed, the buffer is frozen and waits to be saved */
+enum { SB_OFF = 0, SB_REC, SB_HELD, SB_SAVING };
+
+unsigned sb_state(void);
+unsigned sb_filled(void);  /* frames held, <= SB_FRAMES */
+unsigned sb_blocks(void);  /* audio blocks tapped since boot */
+unsigned sb_percent(void); /* save progress */
+const char *sb_status(void);
+
+void sb_start(void); /* task context only: allocates */
+void sb_stop(void);
+void sb_hold(void); /* disarm, keep the buffer */
+void sb_save(const unsigned char *name);  /* 8 chars, '_' padded */
+void sb_step(void);  /* every EXTRA draw: re-tap, write one chunk */
+void sb_abort(void); /* drop a save in progress */
+
+#endif

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chicken OS patcher for SmplTrek</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg:#f6f4ec; --card:#fff; --ink:#191813; --dim:#605d50; --line:#d9d4c2;
+    --accent:#ffd400; --ok:#176b32; --bad:#a8201a; }
+  @media (prefers-color-scheme: dark) { :root {
+    --bg:#0f0f0d; --card:#1a1a16; --ink:#f2efe2; --dim:#aaa58f; --line:#35342b;
+    --ok:#69d68a; --bad:#ff8078; } }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:1.5rem 1rem 3rem; background:var(--bg); color:var(--ink);
+    font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:34rem; margin:0 auto; }
+  header { background:#000; color:var(--accent); border-radius:12px; padding:1.1rem 1.25rem; }
+  h1 { margin:0; }
+  h1 img { display:block; width:100%; height:auto; }
+  header p { margin:.25rem 0 0; text-align:center; }
+  .build { margin:.75rem 0 0; font-size:.8rem; color:var(--dim); overflow-wrap:anywhere; }
+  a { color:inherit; }
+  ol { list-style:none; padding:0; margin:1.25rem 0; counter-reset:step; }
+  li { counter-increment:step; background:var(--card); border:1px solid var(--line);
+    border-radius:12px; padding:1rem 1.25rem; margin-bottom:.75rem; }
+  h2 { margin:0 0 .5rem; font-size:1rem; }
+  h2::before { content:counter(step); display:inline-block; width:1.6rem; height:1.6rem;
+    margin-right:.5rem; border-radius:50%; background:var(--accent); color:#000;
+    text-align:center; line-height:1.6rem; font-size:.85rem; }
+  li p { margin:0; color:var(--dim); }
+  #drop { display:block; border:2px dashed var(--line); border-radius:8px; padding:1.25rem 1rem;
+    text-align:center; cursor:pointer; overflow-wrap:anywhere; }
+  #drop:hover, #drop.over, #drop:focus-within { border-color:var(--accent); }
+  #file { position:absolute; opacity:0; width:1px; height:1px; }
+  button { width:100%; padding:.8rem; border:0; border-radius:8px; background:var(--accent);
+    color:#000; font:700 1rem system-ui, sans-serif; cursor:pointer; }
+  button:disabled { opacity:.4; cursor:default; }
+  #log { min-height:1.5em; margin:.6rem 0 0; overflow-wrap:anywhere; }
+  #log[data-state="ok"] { color:var(--ok); }
+  #log[data-state="bad"] { color:var(--bad); }
+  .warn { border-left:4px solid var(--accent); padding-left:.9rem; color:var(--dim); font-size:.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1><img src="chicken-os.png" alt="Chicken OS" width="2240" height="1120"></h1>
+    <p>Patcher for the SmplTrek, stock firmware 3.2.174</p>
+  </header>
+<!-- BUILD:START -->
+<p class="build" id="build">Chicken OS R30 · for stock 3.2.174 · output 2084765 bytes · sha256 <code>076bad47b51ccc86e6ba07716676a3e9955042fec21a12303cd1a1ba22f2f8d2</code> · <a href="../ChickenOS_Manual.PDF">Manual (PDF)</a></p>
+<!-- BUILD:END -->
+  <ol>
+    <li>
+      <h2>Choose your stock update</h2>
+      <label id="drop">
+        <input id="file" type="file" accept=".bin,.zip">
+        <span id="name">Drop the 3.2.174 .bin or .zip here, or click to browse</span>
+      </label>
+    </li>
+    <li>
+      <h2>Patch and download</h2>
+      <button id="go" type="button" disabled>Patch and download</button>
+      <p id="log" role="status" aria-live="polite">Nothing is uploaded. Patching happens in this browser.</p>
+    </li>
+    <li>
+      <h2>Update the device</h2>
+      <p>Install <code>patched.bin</code> with Sonicware's normal firmware update procedure.</p>
+    </li>
+  </ol>
+  <p class="warn">Unofficial firmware, not affiliated with Sonicware. Flash at your own risk, and keep your stock update file so you can go back.</p>
+</main>
+<script src="patcher.js"></script>
+<script>
+    const log = document.getElementById("log");
+    const input = document.getElementById("file");
+    const drop = document.getElementById("drop");
+    const go = document.getElementById("go");
+    let file = null;
+    function say(text, state) { log.textContent = text; log.dataset.state = state || ""; }
+    function choose(f) {
+      if (!f) return;
+      file = f;
+      document.getElementById("name").textContent = f.name;
+      go.disabled = false;
+      say("Ready to patch.");
+    }
+    input.onchange = () => choose(input.files[0]);
+    // A file dropped outside the box must not navigate away from the page.
+    window.ondragover = (e) => e.preventDefault();
+    window.ondrop = (e) => e.preventDefault();
+    drop.ondragover = () => drop.classList.add("over");
+    drop.ondragleave = () => drop.classList.remove("over");
+    drop.ondrop = (e) => {
+      e.preventDefault();
+      drop.classList.remove("over");
+      choose(e.dataTransfer.files[0]);
+    };
+    // Sizes come from the central directory: zips made on macOS leave them 0 in local headers.
+    async function unzipCmtd(buf) {
+      if (typeof DecompressionStream === "undefined") throw new Error("this browser cannot unzip, use the .bin");
+      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      let end = buf.length - 22;
+      while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+      if (end < 0) throw new Error("not a zip file");
+      let entry = view.getUint32(end + 16, true);
+      for (let n = view.getUint16(end + 10, true); n > 0; n--) {
+        const method = view.getUint16(entry + 10, true);
+        const compSize = view.getUint32(entry + 20, true);
+        const nameLen = view.getUint16(entry + 28, true);
+        const skip = view.getUint16(entry + 30, true) + view.getUint16(entry + 32, true);
+        const local = view.getUint32(entry + 42, true);
+        const name = new TextDecoder().decode(buf.subarray(entry + 46, entry + 46 + nameLen));
+        entry += 46 + nameLen + skip;
+        if (!name.toLowerCase().endsWith(".bin")) continue;
+        const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+        let raw = buf.subarray(start, start + compSize);
+        if (method === 8) {
+          const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+          raw = new Uint8Array(await new Response(stream).arrayBuffer());
+        }
+        if (raw[0] === 0x63 && raw[1] === 0x6d && raw[2] === 0x74 && raw[3] === 0x64) return raw;
+      }
+      throw new Error("no cmtd .bin in zip");
+    }
+    go.onclick = async () => {
+      go.disabled = true;
+      try {
+        say("Patching…");
+        let bytes = new Uint8Array(await file.arrayBuffer());
+        if (file.name.toLowerCase().endsWith(".zip")) bytes = await unzipCmtd(bytes);
+        const recipe = await (await fetch("recipe.json")).json();
+        const out = await ChickenPatcher.patchBytes(bytes, recipe);
+        const blob = new Blob([out], { type: "application/octet-stream" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "patched.bin";
+        a.click();
+        say("Done. Downloaded patched.bin (" + out.length + " bytes, checksum verified).", "ok");
+      } catch (err) {
+        say("Could not patch: " + err.message, "bad");
+      }
+      go.disabled = false;
+    };
+</script>
+</body>
+</html>
