@@ -1,5 +1,9 @@
 ![Chicken OS](ui/chicken-os.png)
 
+**[Open the patcher](https://jadogg.github.io/ChickenOS/)**
+
+Consider supporting me by purchasing or donating on my [itch.io page](https://pandabunnytech.itch.io/).
+
 # Chicken OS
 
 Chicken OS is an unofficial firmware extension for the Sonicware SmplTrek. It patches a **stock 3.2.174** update image in your browser—this repository does **not** ship Sonicware firmware. You provide your own stock file; the patcher checks its hash and applies the published recipe.
