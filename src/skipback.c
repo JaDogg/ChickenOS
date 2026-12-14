@@ -88,15 +88,16 @@ static void tap(void *out)
     }
     l = (const float *)(blk + 16);
     r = (const float *)(blk + 528);
-    w = wpos;
+    w = wpos * 2u;
     for (i = 0; i < n; i++) {
-        ring[w * 2u] = to_s16(l[i]);
-        ring[w * 2u + 1u] = to_s16(r[i]);
-        if (++w == SB_FRAMES) {
+        ring[w] = to_s16(l[i]);
+        ring[w + 1u] = to_s16(r[i]);
+        w += 2u;
+        if (w == SB_FRAMES * 2u) {
             w = 0;
         }
     }
-    wpos = w;
+    wpos = w >> 1;
     filled = filled + n > SB_FRAMES ? SB_FRAMES : filled + n;
 }
 

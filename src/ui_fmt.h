@@ -39,7 +39,6 @@ typedef enum {
     PIC_FILTER,
     PIC_ENV,
     PIC_LFO,
-    PIC_DNA,
     PIC_OUT,
     PIC_INFO,
     PIC_NONE
@@ -51,7 +50,6 @@ typedef enum {
     ACT_LOAD,
     ACT_BREED,
     ACT_MUTATE,
-    ACT_NAME,
     ACT_RENDER
 } UiAct;
 
@@ -148,8 +146,6 @@ enum {
     PI_VEC_YRATE,
     PI_VEC_XWAVE, PI_VEC_YWAVE
 };
-
-void ui_pages_init_once(void);
 
 void fmt_value(const Knob *kn, u8 v, char *out);
 void fmt_hz_knob(u8 v, char *out);

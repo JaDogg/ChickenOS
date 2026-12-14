@@ -25,13 +25,6 @@ static unsigned char *put32(unsigned char *p, unsigned v)
     return p;
 }
 
-static unsigned char *put16(unsigned char *p, unsigned v)
-{
-    *p++ = (unsigned char)(v >> 8);
-    *p++ = (unsigned char)v;
-    return p;
-}
-
 static unsigned char *meta(unsigned char *p, unsigned delta, unsigned kind,
                            const unsigned char *payload, unsigned len)
 {
@@ -61,107 +54,166 @@ static int cmp_ev(const SmfEvent *a, const SmfEvent *b)
     return 0;
 }
 
-#define SMF_ORD_MAX 320u
+/* Buffered output: nothing larger than the caller's chunk is held. */
+typedef struct {
+    unsigned char *buf;
+    unsigned cap, used, total;
+    smf_sink sink; /* NULL: only count */
+    void *ctx;
+    int failed;
+} Out;
 
-unsigned smf_build(unsigned char *out, unsigned cap,
-                   const SmfEvent *ev, unsigned n, unsigned tempo_x10)
+static void flush(Out *o)
 {
-    static unsigned char body[2048];
-    unsigned char *p = out;
-    unsigned char *end = out + cap;
-    unsigned uspq;
-    unsigned char tempo[3];
-    unsigned char ts[4];
-    unsigned track;
-    unsigned char name_d[] = {'d', 'r', 'u', 'm'};
-    unsigned char name_i[] = {'i', 'n', 's', 't'};
-    const unsigned char *names[2];
-    unsigned name_len[2];
+    if (o->used && o->sink && !o->failed && o->sink(o->ctx, o->buf, o->used)) {
+        o->failed = 1;
+    }
+    o->used = 0;
+}
 
-    names[0] = name_d;
-    names[1] = name_i;
-    name_len[0] = 4;
-    name_len[1] = 4;
-    if (cap < 64u || tempo_x10 == 0u) {
-        return 0u;
+static void put(Out *o, const unsigned char *d, unsigned n)
+{
+    unsigned i;
+    for (i = 0; i < n; i++) {
+        if (o->used == o->cap) {
+            flush(o);
+        }
+        o->buf[o->used++] = d[i];
+    }
+    o->total += n;
+}
+
+/* One MTrk body: the name, the events tick by tick, end of track. */
+static void track_body(Out *o, unsigned track, smf_source src, const void *sctx,
+                       unsigned last_tick)
+{
+    static const unsigned char names[2][4] = {{'d', 'r', 'u', 'm'}, {'i', 'n', 's', 't'}};
+    unsigned char tmp[16];
+    SmfEvent ev[SMF_TICK_MAX];
+    unsigned tick, prev = 0;
+
+    put(o, tmp, (unsigned)(meta(tmp, 0, 0x03, names[track], 4u) - tmp));
+    for (tick = 0; tick <= last_tick; tick++) {
+        unsigned n = src(sctx, track, tick, ev);
+        unsigned i, j;
+
+        for (i = 0; i < n; i++) {
+            for (j = i + 1u; j < n; j++) {
+                if (cmp_ev(&ev[j], &ev[i]) < 0) {
+                    SmfEvent swap = ev[i];
+                    ev[i] = ev[j];
+                    ev[j] = swap;
+                }
+            }
+        }
+        for (i = 0; i < n; i++) {
+            unsigned char *p = put_vlq(tmp, tick - prev);
+
+            prev = tick;
+            *p++ = (unsigned char)((ev[i].kind ? 0x90u : 0x80u) | 13u);
+            *p++ = (unsigned char)(ev[i].pitch & 0x7Fu);
+            *p++ = (unsigned char)(ev[i].vel & 0x7Fu);
+            put(o, tmp, (unsigned)(p - tmp));
+        }
+    }
+    put(o, tmp, (unsigned)(meta(tmp, 0, 0x2F, 0, 0) - tmp));
+}
+
+static void chunk_header(Out *o, unsigned len)
+{
+    unsigned char h[8] = {'M', 'T', 'r', 'k'};
+
+    (void)put32(h + 4, len);
+    put(o, h, 8u);
+}
+
+int smf_stream(smf_source src, const void *sctx, unsigned last_tick,
+               unsigned tempo_x10, unsigned char *buf, unsigned cap,
+               smf_sink sink, void *kctx)
+{
+    static const unsigned char mthd[14] = {'M', 'T', 'h', 'd', 0, 0, 0, 6,
+                                           0, 1, 0, 3, 0, 72}; /* format 1, 3 tracks */
+    static const unsigned char ts[4] = {4, 2, 24, 8};
+    unsigned char cond[32], tempo[3], *b = cond;
+    unsigned uspq, track;
+    Out o = {buf, cap, 0, 0, sink, kctx, 0};
+
+    if (cap == 0u || tempo_x10 == 0u) {
+        return 1;
     }
     uspq = (unsigned)(600000000u / tempo_x10);
     tempo[0] = (unsigned char)(uspq >> 16);
     tempo[1] = (unsigned char)(uspq >> 8);
     tempo[2] = (unsigned char)uspq;
-    ts[0] = 4;
-    ts[1] = 2;
-    ts[2] = 24;
-    ts[3] = 8;
-
-    p[0] = 'M'; p[1] = 'T'; p[2] = 'h'; p[3] = 'd';
-    p = put32(p + 4, 6u);
-    p = put16(p, 1u);          /* format 1 */
-    p = put16(p, 3u);          /* conductor + drum + inst */
-    p = put16(p, 72u);
-
-    /* conductor */
-    {
-        unsigned char *b = body;
-        unsigned blen;
-        b = meta(b, 0, 0x51, tempo, 3);
-        b = meta(b, 0, 0x58, ts, 4);
-        b = meta(b, 0, 0x2F, 0, 0);
-        blen = (unsigned)(b - body);
-        if (p + 8 + blen > end) {
-            return 0u;
-        }
-        p[0] = 'M'; p[1] = 'T'; p[2] = 'r'; p[3] = 'k';
-        p = put32(p + 4, blen);
-        {
-            unsigned i;
-            for (i = 0; i < blen; i++) {
-                *p++ = body[i];
-            }
-        }
-    }
-
+    put(&o, mthd, sizeof mthd);
+    b = meta(b, 0, 0x51, tempo, 3);
+    b = meta(b, 0, 0x58, ts, 4);
+    b = meta(b, 0, 0x2F, 0, 0);
+    chunk_header(&o, (unsigned)(b - cond));
+    put(&o, cond, (unsigned)(b - cond));
     for (track = 0; track < 2u; track++) {
-        static SmfEvent ordered[SMF_ORD_MAX];
-        unsigned count = 0;
-        unsigned i, j;
-        unsigned prev = 0;
-        unsigned char *b = body;
-        unsigned blen;
-        for (i = 0; i < n && count < SMF_ORD_MAX; i++) {
-            if (ev[i].track == track) {
-                ordered[count++] = ev[i];
-            }
-        }
-        for (i = 0; i < count; i++) {
-            for (j = i + 1; j < count; j++) {
-                if (cmp_ev(&ordered[j], &ordered[i]) < 0) {
-                    SmfEvent tmp = ordered[i];
-                    ordered[i] = ordered[j];
-                    ordered[j] = tmp;
-                }
-            }
-        }
-        b = meta(b, 0, 0x03, names[track], name_len[track]);
-        for (i = 0; i < count; i++) {
-            unsigned delta = ordered[i].tick - prev;
-            unsigned status = (ordered[i].kind ? 0x90u : 0x80u) | 13u;
-            prev = ordered[i].tick;
-            b = put_vlq(b, delta);
-            *b++ = (unsigned char)status;
-            *b++ = (unsigned char)(ordered[i].pitch & 0x7Fu);
-            *b++ = (unsigned char)(ordered[i].vel & 0x7Fu);
-        }
-        b = meta(b, 0, 0x2F, 0, 0);
-        blen = (unsigned)(b - body);
-        if (p + 8 + blen > end) {
-            return 0u;
-        }
-        p[0] = 'M'; p[1] = 'T'; p[2] = 'r'; p[3] = 'k';
-        p = put32(p + 4, blen);
-        for (i = 0; i < blen; i++) {
-            *p++ = body[i];
+        unsigned char scratch[64];
+        Out count = {scratch, sizeof scratch, 0, 0, 0, 0, 0};
+
+        track_body(&count, track, src, sctx, last_tick); /* length first */
+        chunk_header(&o, count.total);
+        track_body(&o, track, src, sctx, last_tick);
+    }
+    flush(&o);
+    return o.failed;
+}
+
+/* --- the same file from an event array into memory (host tests) --- */
+
+typedef struct {
+    const SmfEvent *ev;
+    unsigned n;
+} Array;
+
+typedef struct {
+    unsigned char *p, *end;
+} Mem;
+
+static unsigned array_at(const void *ctx, unsigned track, unsigned tick, SmfEvent *out)
+{
+    const Array *a = ctx;
+    unsigned i, n = 0;
+
+    for (i = 0; i < a->n && n < SMF_TICK_MAX; i++) {
+        if (a->ev[i].track == track && a->ev[i].tick == tick) {
+            out[n++] = a->ev[i];
         }
     }
-    return (unsigned)(p - out);
+    return n;
+}
+
+static int to_mem(void *ctx, const unsigned char *d, unsigned n)
+{
+    Mem *m = ctx;
+    unsigned i;
+
+    if (n > (unsigned)(m->end - m->p)) {
+        return 1;
+    }
+    for (i = 0; i < n; i++) {
+        *m->p++ = d[i];
+    }
+    return 0;
+}
+
+unsigned smf_build(unsigned char *out, unsigned cap,
+                   const SmfEvent *ev, unsigned n, unsigned tempo_x10)
+{
+    Array a = {ev, n};
+    Mem m = {out, out + cap};
+    unsigned char chunk[64];
+    unsigned i, last = 0;
+
+    for (i = 0; i < n; i++) {
+        last = ev[i].tick > last ? ev[i].tick : last;
+    }
+    if (smf_stream(array_at, &a, last, tempo_x10, chunk, sizeof chunk, to_mem, &m)) {
+        return 0u;
+    }
+    return (unsigned)(m.p - out);
 }

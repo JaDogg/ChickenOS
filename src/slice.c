@@ -260,7 +260,7 @@ void sl_onset_feed(sl_onsets_t *o, const short *pcm, unsigned frames)
     ch = o->channels;
     for (f = 0u; f < frames; f++) {
         for (c = 0u; c < ch; c++) {
-            int v = pcm[f * ch + c];
+            int v = *pcm++;
             absv = (unsigned)(v < 0 ? -v : v);
             o->energy += absv;
         }

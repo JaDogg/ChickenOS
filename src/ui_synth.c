@@ -5,10 +5,8 @@
 #include "ui_pic.h"
 #include "ui_style.h"
 #include "ui_synth_tab.h"
-#include "ui_macros.h"
 #include "preset_file.h"
 
-static u8 slot_used[8];
 static const char *slot_lbl[8];
 
 void ui_synth_init(void)
@@ -18,7 +16,6 @@ void ui_synth_init(void)
         "SAW", "BASS", "BELL", "PAD", "PLUK", "HAT", "LEAD", "SPARK"
     };
 
-    ui_pages_init_once();
     ui_preset_seed();
     for (i = 0; i < 8u; i++) {
         slot_lbl[i] = factory[i];
@@ -39,21 +36,6 @@ const char *ui_slot_name(u8 slot)
         return slot_lbl[slot];
     }
     return "";
-}
-
-void ui_synth_mark_slot(u8 slot)
-{
-    if (slot < 8u) {
-        slot_used[slot] = 1u;
-    }
-}
-
-u8 ui_synth_slot_used(u8 slot)
-{
-    if (slot < 8u) {
-        return slot_used[slot];
-    }
-    return 0;
 }
 
 /* Stock look: title and a full rule on top (the speaker icon sits above it),
@@ -124,7 +106,7 @@ void ui_synth_draw(void *canvas, u8 tab, u8 page, UiTextFn text)
         return;
     }
     ui_fnbar(text, canvas, "<>",
-             tb->pic == SPIC_OUT ? "OK:RENDER" : tb->pic == SPIC_VEC ? "OK/EDIT" :
+             tb->pic == SPIC_OUT ? (ms_render.state == MS_R_RENDERING ? "CLR:STOP" : "OK:RENDER") : tb->pic == SPIC_VEC ? "OK/EDIT" :
              np > 1u ? "OK:PAGE" : "");
     ui_indicators(text, canvas, page, np, tab, ST_NTAB);
     if (tb->pic == SPIC_ENV_A || tb->pic == SPIC_ENV_F || tb->pic == SPIC_ENV_M) {
@@ -132,11 +114,11 @@ void ui_synth_draw(void *canvas, u8 tab, u8 page, UiTextFn text)
     } else if (tb->pic == SPIC_FILTER) {
         pic_filter((const u8 *)&ms_cfg);
     } else if (tb->pic == SPIC_LFO) {
-        pic_lfo((const u8 *)&ms_cfg, PI_PLFO_WAVE);
+        pic_lfo((const u8 *)&ms_cfg, PI_PLFO_WAVE + 4 * (int)page);
     } else if (tb->pic == SPIC_MIX) {
         pic_mix((const u8 *)&ms_cfg);
     } else if (PIC_MAP[tab] != PIC_NONE) {
-        ui_draw_picture(PIC_MAP[tab], page, slot_used, text, canvas);
+        ui_draw_picture(PIC_MAP[tab], text, canvas);
     }
     if (tb->pic == SPIC_VEC) {
         static char lab[4][12];

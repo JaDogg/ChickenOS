@@ -342,7 +342,7 @@ void sui_draw(void *canvas, UiTextFn text)
     for (i = 0; i < col; i++) {
         gfx_vline(WAVE_X + (int)i, WAVE_MID - peak[i], WAVE_MID + peak[i], 7);
     }
-    for (i = 0; i <= sl.n; i++) {
+    for (i = 0; view_n && i <= sl.n; i++) {
         u32 at = sl.cut[i], x;
         int edge = i == 0u || i == sl.n, on = i == sel && !edge;
         if (i < sl.n && sl.cut[i + 1u] - at > PAD_CAP) {

@@ -25,7 +25,14 @@ if [ ! -f "${STOCK:-}" ]; then
   exit 1
 fi
 LIBGCC=$("$BIN/tic6x-elf-gcc" -print-libgcc-file-name)
-CFLAGS="-march=c674x -mlittle-endian -Os \
+# The CODE region is nearly full: these make -Os noticeably smaller.
+SIZE_FLAGS="-fno-caller-saves -fno-tree-dominator-opts -fno-optimize-sibling-calls"
+CFLAGS="-march=c674x -mlittle-endian -Os $SIZE_FLAGS \
+    -Werror=frame-larger-than=16384 -Werror=vla -Werror=alloca \
+    -ffreestanding -fno-builtin -nostdlib -fno-asynchronous-unwind-tables \
+    -fno-exceptions -ffunction-sections -fdata-sections -msdata=none -fno-zero-initialized-in-bss \
+    -Wall -Wextra -Werror"
+CFLAGS_UI="-march=c674x -mlittle-endian -Os $SIZE_FLAGS \
     -Werror=frame-larger-than=16384 -Werror=vla -Werror=alloca \
     -ffreestanding -fno-builtin -nostdlib -fno-asynchronous-unwind-tables \
     -fno-exceptions -ffunction-sections -fdata-sections -msdata=none -fno-zero-initialized-in-bss \
@@ -36,37 +43,38 @@ rm -f "$BUILD"/*.o "$BUILD"/*.elf "$BUILD"/payload.bin "$BUILD"/payload.dis \
       "$BUILD"/replayed.bin
 "$BIN/tic6x-elf-as" -mlittle-endian -march=c674x -o "$BUILD/stubs.o" "$SRC/stubs.s"
 # shellcheck disable=SC2086
-for uimod in ui_gfx ui_fmt ui_pages ui_pics ui_presets ui_synth ui_units ui_style ui_icons ui_synth_tab ui_pic ui_pic_env ui_pic_filter ui_pic_lfomix ui_macros; do
+# shellcheck disable=SC2086
+for uimod in ui_gfx ui_fmt ui_pics ui_presets ui_synth ui_units ui_style ui_icons ui_synth_tab ui_pic ui_pic_env ui_pic_filter ui_pic_lfomix; do
   # shellcheck disable=SC2086
-  "$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -I "$SRC" \
+  "$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" \
       -c -o "$BUILD/$uimod.o" "$SRC/$uimod.c"
 done
-# Launcher is control flow. -Os keeps room for the slot pages.
 # shellcheck disable=SC2086
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/launcher.o" "$SRC/launcher.c"
+# Launcher is control flow. -Os keeps room for the slot pages.
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/launcher.o" "$SRC/launcher.c"
 # shellcheck disable=SC2086
 "$BIN/tic6x-elf-gcc" $CFLAGS -Wno-unused-parameter -I "$VENDOR/include" -I "$SRC" \
     -c -o "$BUILD/macro_synth.o" "$SRC/macro_synth.c"
 # shellcheck disable=SC2086
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -I "$SRC" \
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" \
     -c -o "$BUILD/fx_audition.o" "$SRC/fx_audition.c"
 # shellcheck disable=SC2086
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$SRC" -c -o "$BUILD/smf.o" "$SRC/smf.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$SRC" -c -o "$BUILD/smf.o" "$SRC/smf.c"
 # shellcheck disable=SC2086
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$SRC" -c -o "$BUILD/smf_format.o" "$SRC/smf_format.c"
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$SRC" -c -o "$BUILD/smf_seq.o" "$SRC/smf_seq.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$SRC" -c -o "$BUILD/smf_format.o" "$SRC/smf_format.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$SRC" -c -o "$BUILD/smf_seq.o" "$SRC/smf_seq.c"
 # shellcheck disable=SC2086
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/preset_file.o" "$SRC/preset_file.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/preset_file.o" "$SRC/preset_file.c"
 # shellcheck disable=SC2086
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/wav_kit.o" "$SRC/wav_kit.c"
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/skipback.o" "$SRC/skipback.c"
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$SRC" -c -o "$BUILD/slice.o" "$SRC/slice.c"
-"$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/slice_ui.o" "$SRC/slice_ui.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/wav_kit.o" "$SRC/wav_kit.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/skipback.o" "$SRC/skipback.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$SRC" -c -o "$BUILD/slice.o" "$SRC/slice.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/slice_ui.o" "$SRC/slice_ui.c"
 OBJS="$BUILD/stubs.o \
-    $BUILD/ui_gfx.o $BUILD/ui_fmt.o $BUILD/ui_pages.o $BUILD/ui_pics.o $BUILD/ui_presets.o $BUILD/ui_synth.o $BUILD/ui_units.o $BUILD/ui_style.o $BUILD/ui_icons.o $BUILD/ui_synth_tab.o $BUILD/ui_pic.o $BUILD/ui_pic_env.o $BUILD/ui_pic_filter.o $BUILD/ui_pic_lfomix.o $BUILD/ui_macros.o \
+    $BUILD/ui_gfx.o $BUILD/ui_fmt.o $BUILD/ui_pics.o $BUILD/ui_presets.o $BUILD/ui_synth.o $BUILD/ui_units.o $BUILD/ui_style.o $BUILD/ui_icons.o $BUILD/ui_synth_tab.o $BUILD/ui_pic.o $BUILD/ui_pic_env.o $BUILD/ui_pic_filter.o $BUILD/ui_pic_lfomix.o \
     $BUILD/launcher.o $BUILD/macro_synth.o $BUILD/fx_audition.o \
     $BUILD/smf.o $BUILD/smf_format.o $BUILD/smf_seq.o $BUILD/preset_file.o $BUILD/wav_kit.o $BUILD/skipback.o $BUILD/slice.o $BUILD/slice_ui.o"
-for mod in oscillator filter envelope effects dynamics buffer; do
+for mod in oscillator filter envelope dynamics buffer; do
   # shellcheck disable=SC2086
   "$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -c -o "$BUILD/$mod.o" "$VENDOR/runtime/dsp/$mod.c"
   OBJS="$OBJS $BUILD/$mod.o"

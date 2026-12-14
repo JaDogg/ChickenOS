@@ -18,7 +18,7 @@ typedef u32 (*file_mkdir_fn)(const char *path);
 #define MODE_APPEND 0x32u
 
 static u32 smf_magic __attribute__((section(".smfdata")));
-static unsigned char filebuf[4096] __attribute__((section(".smfdata")));
+static unsigned char filebuf[512] __attribute__((section(".smfdata")));
 static char path_tmp[40];
 static char path_dst[40];
 static u8 asking __attribute__((section(".smfdata")));
@@ -68,33 +68,6 @@ void smf_name_default(void)
     smf_name_cursor = 0;
 }
 
-void smf_name_left(void)
-{
-    if (smf_name_cursor > 0) {
-        smf_name_cursor--;
-    }
-}
-void smf_name_right(void)
-{
-    if (smf_name_cursor < 7u) {
-        smf_name_cursor++;
-    }
-}
-void smf_name_up(void)
-{
-    u8 c = smf_name_base[smf_name_cursor];
-    if (c < 'Z') {
-        smf_name_base[smf_name_cursor] = (u8)(c + 1);
-    }
-}
-void smf_name_down(void)
-{
-    u8 c = smf_name_base[smf_name_cursor];
-    if (c > 'A') {
-        smf_name_base[smf_name_cursor] = (u8)(c - 1);
-    }
-}
-
 static void build_paths(void)
 {
     const char *dir = "SmplTrek/Pool/SMF/";
@@ -129,19 +102,40 @@ static void build_paths(void)
     path_tmp[i + j] = 0;
 }
 
-static u32 write_path(const char *path, const unsigned char *buf, u32 n)
+static unsigned at_tick(const void *ctx, unsigned track, unsigned tick, SmfEvent *out)
+{
+    (void)ctx;
+    if (track != seq_track_inst(smf_src_kind)) {
+        return 0;
+    }
+    return seq_tick_events(smf_src_kind, smf_src_seq, tick, out);
+}
+
+static int to_file(void *fil, const unsigned char *data, unsigned n)
+{
+    u32 count = n;
+
+    return FILE_WRITE(fil, data, &count) != 0u || count != n;
+}
+
+static u32 write_path(const char *path)
 {
     void *fil;
-    u32 count = n;
     u32 r;
+
+    /* open before unlinking, so a card that opens nothing keeps the old file */
+    fil = FILE_OPEN(path, MODE_APPEND);
+    if (fil == 0 || FILE_CLOSE(fil) != 0u) {
+        return 1u;
+    }
     (void)FILE_UNLINK(path);
     fil = FILE_OPEN(path, MODE_APPEND);
     if (fil == 0) {
         return 1u;
     }
-    r = FILE_WRITE(fil, buf, &count);
-    (void)FILE_CLOSE(fil);
-    if (r != 0u || count != n) {
+    r = (u32)smf_stream(at_tick, 0, seq_last_tick(smf_src_kind), 1200u,
+                        filebuf, sizeof filebuf, to_file, fil);
+    if (FILE_CLOSE(fil) != 0u || r != 0u) {
         return 2u;
     }
     return 0u;
@@ -150,7 +144,6 @@ static u32 write_path(const char *path, const unsigned char *buf, u32 n)
 u32 smf_src_kind = 0xFFu;   /* track slot, 0xFF = no tracks found */
 u32 smf_src_seq;
 u32 smf_src_notes;
-static SmfEvent evbuf[320] __attribute__((section(".smfdata")));
 
 void smf_pick_init(void)
 {
@@ -188,26 +181,19 @@ void smf_pick_move(int dkind, int dseq)
 
 static int write_seq(void)
 {
-    u32 n, notes, bytes;
-    n = seq_events(smf_src_kind, smf_src_seq, evbuf, 320u, &notes);
-    if (n == 0u) {
+    if (seq_note_count(smf_src_kind, smf_src_seq) == 0u) {
         set_status("NO NOTES");
-        return 2;
-    }
-    bytes = smf_build(filebuf, sizeof filebuf, evbuf, n, 1200u);
-    if (bytes == 0u) {
-        set_status("SMF ERR");
         return 2;
     }
     (void)FILE_MKDIR("SmplTrek");
     (void)FILE_MKDIR("SmplTrek/Pool");
     (void)FILE_MKDIR("SmplTrek/Pool/SMF");
     build_paths();
-    if (write_path(path_tmp, filebuf, bytes) != 0u) {
+    if (write_path(path_tmp) != 0u) {
         set_status("TMP ERR");
         return 2;
     }
-    if (write_path(path_dst, filebuf, bytes) != 0u) {
+    if (write_path(path_dst) != 0u) {
         set_status("KEEP TMP");
         return 2;
     }

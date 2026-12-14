@@ -10,6 +10,19 @@ typedef struct {
     unsigned track;  /* 0 drum, 1 inst */
 } SmfEvent;
 
+#define SMF_TICK_MAX 48u /* events in one tick: 15 pads, on + up to 2 offs */
+
+/* Fills out with the events of one track at one tick, in any order. */
+typedef unsigned (*smf_source)(const void *ctx, unsigned track, unsigned tick, SmfEvent *out);
+/* Takes the next bytes of the file; non-zero stops the export. */
+typedef int (*smf_sink)(void *ctx, const unsigned char *data, unsigned n);
+
+/* Writes the file through buf (cap bytes) to sink, so any length fits.
+ * Returns 0, or non-zero if the sink failed. */
+int smf_stream(smf_source src, const void *sctx, unsigned last_tick,
+               unsigned tempo_x10, unsigned char *buf, unsigned cap,
+               smf_sink sink, void *kctx);
+
 /* Format 1, division 72, channel 13, conductor plus one chunk per track
  * that has events. Returns bytes written, or 0 if the buffer is too small. */
 unsigned smf_build(unsigned char *out, unsigned cap,

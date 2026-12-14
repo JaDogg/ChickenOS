@@ -12,10 +12,10 @@
  *   enaga_noise_add / enaga_xorshift — white noise
  *   enaga_svf_* / enaga_biquad_* — filter (SVF 12/24 dB, RBJ biquad)
  *   enaga_envelope_* — the three ADSRs (one-pole)
- *   enaga_mix / enaga_mix_product / enaga_soft_clip_buffer /
- *     enaga_tanh_buffer — combine helpers + drive
- *   enaga_compressor_* / enaga_limiter_* — dynamics
- *   enaga_float_to_int16 — output conversion
+ *   enaga_mix / enaga_mix_product / enaga_tanh_buffer — combine + drive
+ *   enaga_compressor_* — dynamics, fixed at the init defaults: -12 dB,
+ *     4:1, 5 ms attack, 100 ms release, 6 dB knee, no makeup
+ * Float to int16 conversion is done here; vendor sample.c is not built.
  *
  * The config is one flat 0-127 parameter space (the Woovebox unified-
  * parameter idea, our own flavour): every parameter is a u8 in
@@ -41,7 +41,7 @@ typedef unsigned char u8;
 #define MS_BLOCK_FRAMES 4096u
 #define MS_BLOCKS_PER_VISIT 2u /* 8192 frames per draw visit, as V1 */
 #define MS_SECS_MIN 1u
-#define MS_SECS_MAX 10u
+#define MS_SECS_MAX 127u
 #define MS_SECS_DEFAULT 2u
 #define MS_MAGIC 0x4D43524Fu /* "MCRo" — macro render magic */
 #define MS_CONFIG_SLOTS 8u
@@ -109,7 +109,7 @@ typedef struct {
     u8 fm_wave;    /* 0-1: sine/square modulator */
     u8 fm_detune;  /* 0-127: -50..+50 cents */
     u8 fm_modlvl;  /* 0-127: modulator level */
-    u8 fm_4op;     /* reserved: 4-operator mode (v2), reads as 0 in v1 */
+    u8 fm_oct;     /* FOCT, FM pair only: 0 none, 1 +1, 2 +2, 3 -1, 4 -2 */
     /* NOISE page */
     u8 nz_type;    /* 0-1: white / dark (extra LP) */
     u8 nz_level;   /* 0-127 */
@@ -123,7 +123,7 @@ typedef struct {
     /* MIX page 2 */
     u8 mix_camt;   /* 0-127: combine amount / threshold */
     u8 mix_drive;  /* 0-127: saturation drive */
-    u8 mix_width;  /* 0-127: stereo width (v1: mono duplicated; width is a later step) */
+    u8 mix_crush;  /* CRSH bit crush: 0 off, 1 (12 bit) to 127 (2 bit) */
     u8 mix_master; /* 0-127 */
     /* FILTER page 1 */
     u8 flt_type;   /* 0-7: filter type */
@@ -160,8 +160,8 @@ typedef struct {
     u8 dna_seed;   /* seed display (the live seed, low byte) */
     /* RENDER page */
     u8 rnd_pitch;  /* render pitch, MIDI note (last auditioned pad note) */
-    u8 rnd_secs;   /* 1-10 seconds */
-    u8 rnd_name;   /* placeholder: the filename lives in ms_name[] */
+    u8 rnd_secs;   /* 1-127 seconds */
+    u8 rnd_name;   /* quality: 0 HIFI, 1 MID, 2 LOFI */
     /* vector LFOs (sine, tempo synced, phase reset per note) */
     u8 vec_xdepth; /* signed, 64 = off */
     u8 vec_xrate;  /* lfo_beats[rate >> 4] */
@@ -199,6 +199,8 @@ typedef struct {
     enaga_svf_coefficients svf_c;
     enaga_biquad bq;
     enaga_biquad_coefficients bq_c;
+    float bq_cut, bq_q, bq_rate; /* what bq_c was designed for */
+    u32 bq_type;
     enaga_one_pole nz_lp;
     /* envelopes */
     enaga_envelope aeg, feg, meg;
@@ -209,7 +211,6 @@ typedef struct {
     float lfo_hold[3];  /* S&H held values: PLFO/ALFO/FLFO */
     /* dynamics */
     enaga_compressor comp;
-    enaga_limiter lim;
     enaga_dc_blocker dc;
     /* pitch / gate */
     u8 note;            /* sounding MIDI note */
@@ -315,7 +316,6 @@ void ms_audition_mix(float *out_l, float *out_r, u32 frames);
 void ms_render_init(void);
 void ms_render_arm_defaults(void);
 /* Build the default filename for a pitch: "MS_C4.wav" (S = sharp). */
-void ms_default_filename(u8 note, char *out13);
 /* Start an export: arms the job and, if the file exists, raises the
  * overwrite popup (state MS_R_OVERWRITE_ASK) instead of writing. */
 void ms_render_begin(const ms_config_t *c);

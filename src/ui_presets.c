@@ -1,7 +1,5 @@
 #include "ui_fmt.h"
 #include "ui_presets.h"
-#include "ui_macros.h"
-#include "ui_synth.h"
 
 typedef struct {
     u8 idx;
@@ -73,20 +71,9 @@ static const char *const PNAMES[UI_PRESET_COUNT] = {
     "SAW", "BASS", "BELL", "PAD", "PLUCK", "HAT", "LEAD", "SPARKLE", "KICK", "SNARE"
 };
 
-u8 ui_preset_cur;
-
 const char *ui_preset_name(u8 which)
 {
     return which < UI_PRESET_COUNT ? PNAMES[which] : "";
-}
-
-void ui_preset_pick(int d)
-{
-    u8 n = (u8)((int)ui_preset_cur + (d > 0 ? 1 : (int)UI_PRESET_COUNT - 1));
-
-    ui_preset_cur = (u8)(n % UI_PRESET_COUNT);
-    ui_preset_apply(&ms_cfg, ui_preset_cur);
-    macro_on_preset_load(ui_preset_cur);
 }
 
 void ui_preset_apply(ms_config_t *c, u8 which)
@@ -108,6 +95,5 @@ void ui_preset_seed(void)
 
     for (i = 0; i < MS_CONFIG_SLOTS; i++) {
         ui_preset_apply(&ms_slots[i], i);
-        ui_synth_mark_slot(i);
     }
 }

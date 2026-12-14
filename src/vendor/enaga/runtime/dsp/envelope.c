@@ -44,6 +44,43 @@ static void __attribute__((noinline)) envelope_steps(enaga_envelope *e, const en
     e->level = l;
 }
 
+/* envelope_steps without the buffer: the state n samples on. */
+void enaga_envelope_advance(enaga_envelope *e, const enaga_envelope_shape *s, int n) {
+    float l = e->level;
+    int i;
+    switch (e->stage) {
+    case ENAGA_ENV_ATTACK:
+    case ENAGA_ENV_DECAY:
+    case ENAGA_ENV_SUSTAIN: {
+        const float a = s->attack, d = s->decay, sustain = s->sustain;
+        int attack = e->stage == ENAGA_ENV_ATTACK, decay = e->stage == ENAGA_ENV_DECAY;
+        if (e->stage == ENAGA_ENV_SUSTAIN && l + d * (sustain - l) == l) return;
+        for (i = 0; i < n; i++) {
+            float la = l + a * (ENAGA_ENV_ATTACK_TARGET - l), ld = l + d * (sustain - l);
+            int peak = attack & (la >= 1.0f);
+            int settled = (!attack) & decay & (ld - sustain < 1e-4f);
+            l = attack ? (peak ? 1.0f : la) : ld;
+            decay = (decay | peak) & (!settled);
+            attack &= (!peak);
+        }
+        e->stage = attack ? ENAGA_ENV_ATTACK : decay ? ENAGA_ENV_DECAY : ENAGA_ENV_SUSTAIN;
+        break;
+    }
+    case ENAGA_ENV_RELEASE: {
+        const float r = s->release;
+        for (i = 0; i < n; i++) {
+            float lr = l + r * (-0.001f - l);
+            l = lr <= 0.0f ? 0.0f : lr;
+        }
+        if (l <= 0.0f) e->stage = ENAGA_ENV_IDLE;
+        break;
+    }
+    default:
+        break;
+    }
+    e->level = l;
+}
+
 void enaga_envelope_render(enaga_envelope *e, const enaga_envelope_shape *s, float *restrict out, int n) {
     const float l = e->level;
     int i;

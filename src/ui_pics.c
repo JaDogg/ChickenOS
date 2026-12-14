@@ -75,29 +75,6 @@ static void bar(int col, u8 val, const char *name, UiTextFn text, void *canvas)
     }
 }
 
-static void pic_dna(const u8 *slot_used, u8 sub)
-{
-    u32 i;
-    u8 sel = sub == 0u ? ms_cfg.dna_load : ms_cfg.dna_save;
-    u8 other = 0xFFu;
-
-    if (sub == 2u) {
-        sel = ms_cfg.dna_brda;
-        other = ms_cfg.dna_brdb;
-    }
-    for (i = 0; i < 8u; i++) {
-        int x = 6 + (int)(i & 3u) * 30;
-        int y = 18 + (int)(i >> 2) * 26;
-        u8 g = (slot_used && slot_used[i]) ? 10 : 4;
-
-        if (i == sel || i == other) {
-            g = 15;
-            gfx_rect(x + 1, y + 1, 24, 18, 15);
-        }
-        gfx_rect(x, y, 26, 20, g);
-    }
-}
-
 static void pic_out(UiTextFn text, void *canvas)
 {
     u32 frac = 0;
@@ -119,7 +96,7 @@ static void pic_out(UiTextFn text, void *canvas)
     }
 }
 
-void ui_draw_picture(u8 pic, u8 sub, const u8 *slot_used, UiTextFn text, void *canvas)
+void ui_draw_picture(u8 pic, UiTextFn text, void *canvas)
 {
     switch (pic) {
     case PIC_OSC:
@@ -131,9 +108,6 @@ void ui_draw_picture(u8 pic, u8 sub, const u8 *slot_used, UiTextFn text, void *c
     case PIC_NOISE:
         bar(1, ms_cfg.nz_lpcut, 0, text, canvas);
         bar(2, ms_cfg.mix_nz, 0, text, canvas);
-        break;
-    case PIC_DNA:
-        pic_dna(slot_used, sub);
         break;
     case PIC_OUT:
         pic_out(text, canvas);

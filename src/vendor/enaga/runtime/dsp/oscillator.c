@@ -68,6 +68,41 @@ void enaga_oscillator_add(enaga_oscillator *o, float *restrict out, int n, int w
     o->phase = p;
 }
 
+/* One sample at a time with its own increment, base_dt * (1 + mod[i] * amt):
+ * out[i] = what enaga_oscillator_add would put into silence. */
+void enaga_oscillator_warp(enaga_oscillator *o, float *restrict out, const float *restrict mod, int n, int wave,
+                           float base_dt, float amt, float level, float width) {
+    uint32_t p = o->phase;
+    width = enaga_clamp(width, 0.05f, 0.95f);
+    const uint32_t shift = (uint32_t)(int32_t)((1.0f - width) * 16777216.0f) << 8;
+    const float dc = 1.0f - 2.0f * width;
+    int i;
+    for (i = 0; i < n; i++) {
+        const float dt = enaga_clamp(base_dt * (1.0f + mod[i] * amt), 0.0001f, 0.49f);
+        float x = enaga_unipolar(p), y;
+        switch (wave) {
+        case ENAGA_WAVE_SAW:
+            y = 2.0f * x - 1.0f - blep(x, dt, enaga_reciprocal(dt));
+            break;
+        case ENAGA_WAVE_PULSE: {
+            const float inv = enaga_reciprocal(dt);
+            y = (x < width ? 1.0f : -1.0f) + blep(x, dt, inv) - blep(enaga_unipolar(p + shift), dt, inv) + dc;
+            break;
+        }
+        case ENAGA_WAVE_TRIANGLE:
+            y = 4.0f * x - 1.0f;
+            y = x < 0.5f ? y : 2.0f - y;
+            break;
+        default:
+            y = enaga_sin_turns(x);
+            break;
+        }
+        out[i] = level * y;
+        p += (uint32_t)(int32_t)(dt * TURN);
+    }
+    o->phase = p;
+}
+
 /* ---- Wavetables ---- */
 
 void enaga_wavetable_add(enaga_oscillator *o, const float *restrict table, int bits, float *restrict out, int n,

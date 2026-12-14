@@ -12,16 +12,12 @@
  * file_unlink 0xC1602A7C, file_mkdir 0xC1602B04. file_open mode 0x32
  * (FA_OPEN_APPEND|FA_WRITE) is the only proven mode.
  *
- * .bigdata budget (32 KiB, the launcher payload's RAM region — the same
- * 32 KiB V1 used, not an addition):
- *   sub_va / sub_fm / sub_nz / sub_work: 4 x 1024 floats = 16 KiB
- *   obuf: 4096 u16 (2048 frames stereo) = 8 KiB
- *   aud_ring: 2048 floats = 8 KiB
+ * Memory: sub_va, sub_fm, sub_work (1024 floats each) and obuf (4096 u16)
+ * fill the 20 KiB .bigdata region exactly; sub_nz is in .far and aud_ring
+ * (MS_RING_FRAMES floats) in .smfdata.
  * The voice renders in 1024-frame sub-blocks. The file render writes
- * 2048 frames (16 KiB) per file_write — four writes per draw visit,
- * the same 32 KiB per visit V1 wrote. The audition ring (2048 frames,
- * ~43 ms) is fed one 1024-frame sub-block per draw visit while a pad
- * is held; the audio-path hook (D-aud-3) drains it.
+ * 2048 frames (16 KiB) per file_write. The audition ring is fed up to a
+ * few sub-blocks per draw visit and drained by the FX audio hook.
  */
 
 #include <stdint.h>
@@ -100,7 +96,7 @@ static void ms_set_decim(u32 sh)
     ms_khz = khz[sh];
 }
 
-/* --- .bigdata (32 KiB, see the header comment) --- */
+/* --- .bigdata (see the header comment) --- */
 static float sub_va[1024] __attribute__((section(".bigdata"))) = {0.0f};
 static float sub_fm[1024] __attribute__((section(".bigdata"))) = {0.0f};
 static float sub_nz[1024] __attribute__((aligned(8))); /* .far: cleared by ensure_init */
@@ -125,9 +121,6 @@ static const char *const pool_dirs[3] = {
  * are patched per pad. */
 static const u8 kit_wav_hdr[118] = {82, 73, 70, 70, 110, 0, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32, 16, 0, 0, 0, 1, 0, 1, 0, 128, 187, 0, 0, 0, 119, 1, 0, 2, 0, 16, 0, 99, 117, 101, 32, 28, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 100, 97, 116, 97, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 76, 73, 83, 84, 30, 0, 0, 0, 97, 100, 116, 108, 108, 97, 98, 108, 18, 0, 0, 0, 1, 0, 0, 0, 84, 101, 109, 112, 111, 58, 32, 48, 48, 48, 46, 48, 0, 0, 100, 97, 116, 97, 0, 0, 0, 0};
 static const char kit_dirs_k[3][20] = {"SmplTrek", "SmplTrek/Pool", "SmplTrek/Pool/Kit"};
-static const char *const pitch_names[12] = {
-    "C", "CS", "D", "DS", "E", "F", "FS", "G", "GS", "A", "AS", "B"
-};
 static const char name_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
 #define NAME_CHAR_COUNT 38u
 
@@ -270,7 +263,7 @@ void ms_config_defaults(ms_config_t *c)
     c->fm_wave = 0;       /* sine modulator */
     c->fm_detune = 64;
     c->fm_modlvl = 100;
-    c->fm_4op = 0;
+    c->fm_oct = 0;
     c->nz_type = 0;
     c->nz_level = 100;    /* internal gain; mix_nz still gates output */
     c->nz_lpcut = 100;
@@ -281,7 +274,7 @@ void ms_config_defaults(ms_config_t *c)
     c->mix_combine = MS_COMBINE_SUM;
     c->mix_camt = 64;
     c->mix_drive = 0;
-    c->mix_width = 0;
+    c->mix_crush = 0;
     c->mix_master = 100;
     c->flt_type = MS_FILT_LP24;
     c->flt_cut = 90;      /* ~4 kHz, as V1 */
@@ -352,10 +345,10 @@ const u16 ms_param_offsets[MS_PARAM_COUNT] = {
     OFF(va_wave), OFF(va_stack), OFF(va_detune), OFF(va_level),
     OFF(va_pulsew), OFF(va_sync), OFF(va_sub), OFF(va_glide),
     OFF(fm_ratio), OFF(fm_index), OFF(fm_level), OFF(fm_fdbk),
-    OFF(fm_wave), OFF(fm_detune), OFF(fm_modlvl), OFF(fm_4op),
+    OFF(fm_wave), OFF(fm_detune), OFF(fm_modlvl), OFF(fm_oct),
     OFF(nz_type), OFF(nz_level), OFF(nz_lpcut), OFF(nz_tone),
     OFF(mix_va), OFF(mix_fm), OFF(mix_nz), OFF(mix_combine),
-    OFF(mix_camt), OFF(mix_drive), OFF(mix_width), OFF(mix_master),
+    OFF(mix_camt), OFF(mix_drive), OFF(mix_crush), OFF(mix_master),
     OFF(flt_type), OFF(flt_cut), OFF(flt_reso), OFF(flt_keytrk),
     OFF(flt_fegd), OFF(flt_lforate), OFF(flt_lfod), OFF(flt_c2d),
     OFF(aeg_a), OFF(aeg_d), OFF(aeg_s), OFF(aeg_r),
@@ -406,7 +399,7 @@ void ms_mutate(ms_config_t *c, u8 amount, uint32_t *seed)
         u32 idx = enaga_xorshift(seed) % PI_OCT;
         u32 r = enaga_xorshift(seed);
         i32 delta, v, hi;
-        if (idx == PI_MIX_MASTER) {
+        if (idx == PI_MIX_MASTER || idx == PI_MIX_WIDTH) {
             continue;
         }
         delta = synth_is_stepped((int)idx) ? 1 : (i32)(1u + r % step_max);
@@ -440,6 +433,27 @@ void ms_slot_load(u8 slot, ms_config_t *c)
 
 /* --- voice --- */
 
+/* Phase increment for dt turns per sample. Only the fraction of a turn
+ * matters, and a float outside i32 range must never be cast. */
+static inline u32 phase_inc(float dt)
+{
+    dt -= (float)(i32)dt;
+    if (dt >= 0.5f) {
+        dt -= 1.0f;
+    } else if (dt < -0.5f) {
+        dt += 1.0f;
+    }
+    return (u32)(i32)(dt * 4294967296.0f);
+}
+
+/* FOCT: 0 none, 1 +1, 2 +2, 3 -1, 4 -2 octaves (FM pair only). */
+static float fm_oct_ratio(u8 v)
+{
+    static const float r[5] = {1.0f, 2.0f, 4.0f, 0.5f, 0.25f};
+
+    return r[v < 5u ? v : 0u];
+}
+
 static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
 {
     u32 i;
@@ -453,11 +467,12 @@ static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
     }
     v->dt_va = freq * inv_rate;
     v->inv_dt_va = enaga_reciprocal(v->dt_va);
-    v->dt_fm = v->dt_va;
-    v->dt_mod = v->dt_va * ratio;
-    v->dp_va = (u32)(i32)(v->dt_va * 4294967296.0f);
-    v->dp_fm = v->dp_va;
-    v->dp_mod = (u32)(i32)(v->dt_mod * 4294967296.0f);
+    v->dt_fm = v->dt_va * fm_oct_ratio(c->fm_oct);
+    v->dt_mod = v->dt_fm * ratio;
+    v->dp_va = phase_inc(v->dt_va);
+    v->dp_fm = phase_inc(v->dt_fm);
+    v->dp_mod = phase_inc(v->dt_mod);
+    v->bq_cut = 0.0f;
     for (i = 0; i < 7u; i++) {
         v->va_osc[i].phase = 0;
     }
@@ -753,8 +768,10 @@ void ms_vec_render(u32 n)
         for (k = m; k-- > 0u;) {
             float cur = sub_work[k];
             float pv = k ? sub_work[k - 1u] : vec_up_prev[vec_set];
+            float diff = cur - pv;
+
             for (r = ms_decim; r-- > 0u;) {
-                sub_work[(k << ms_dshift) + r] = pv + (cur - pv) * f[r];
+                sub_work[(k << ms_dshift) + r] = pv + diff * f[r];
             }
         }
         vec_up_prev[vec_set] = last;
@@ -877,6 +894,27 @@ static void lfo_step(ms_voice_t *v, const ms_config_t *c, u32 n,
                       (u8)(v->flfo.phase < old_f));
 }
 
+static float dc_rate, dc_coef; /* redone when the sample rate changes */
+
+/* Below the knee (-15 dB peak) with nothing left to release, the gain is
+ * exactly 1: skip the log/exp passes. */
+static void compress(enaga_compressor *comp, float *buf, u32 n)
+{
+    float peak = 0.0f;
+    u32 i;
+
+    for (i = 0; i < n; i++) {
+        float a = enaga_abs(buf[i]);
+
+        peak = a > peak ? a : peak;
+    }
+    if (peak <= 0.1778f && comp->reduction < 0.001f) {
+        comp->reduction = 0.0f;
+        return;
+    }
+    enaga_compressor_process(comp, buf, 0, (int)n, 0, 0);
+}
+
 /* Render one envelope for m steps into buf, splitting at rel_at (the
  * frame inside this sub-block where the release starts, or 0xFFFFFFFF
  * for no split): the envelope runs its current stage up to rel_at, then
@@ -891,6 +929,20 @@ static void render_env_split(enaga_envelope *e, const enaga_envelope_shape *s,
     } else {
         enaga_envelope_render(e, s, buf, (int)m);
     }
+}
+
+/* The same split with no buffer, for envelopes only read at block end. */
+static float env_split_advance(enaga_envelope *e, const enaga_envelope_shape *s,
+                               u32 m, u32 rel_at)
+{
+    if (rel_at != 0xFFFFFFFFu && rel_at < m) {
+        enaga_envelope_advance(e, s, (int)rel_at);
+        e->stage = ENAGA_ENV_RELEASE;
+        enaga_envelope_advance(e, s, (int)(m - rel_at));
+    } else {
+        enaga_envelope_advance(e, s, (int)m);
+    }
+    return e->level;
 }
 
 /* Render one 1024-frame sub-block of the voice. Larger n is chunked
@@ -938,19 +990,22 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                 float freq = 440.0f * enaga_semitones(semi - 69.0f);
                 v->dt_va = freq * ms_inv_rate;
                 v->inv_dt_va = enaga_reciprocal(v->dt_va);
-                v->dt_fm = v->dt_va;
-                v->dp_va = (u32)(i32)(v->dt_va * 4294967296.0f);
-                v->dp_fm = v->dp_va;
+                v->dt_fm = v->dt_va * fm_oct_ratio(c->fm_oct);
+                v->dp_va = phase_inc(v->dt_va);
+                v->dp_fm = phase_inc(v->dt_fm);
             }
         }
         /* LFOs at control rate (once per sub-block). */
         lfo_step(v, c, m, &plfo_v, &alfo_v, &flfo_v);
-        /* FEG / MEG into scratch (their levels are read out as scalars
-         * at once; the buffers are overwritten by FM / noise next). */
-        render_env_split(&v->feg, &v->feg_s, sub_fm, m, rel_at);
-        render_env_split(&v->meg, &v->meg_s, sub_nz, m, rel_at);
-        feg_level = sub_fm[m - 1u];
-        meg_level = sub_nz[m - 1u];
+        /* FEG / MEG are read as scalars. FOLD also feeds the MEG curve
+         * into the carrier (through sub_nz), so it still needs the buffer. */
+        feg_level = env_split_advance(&v->feg, &v->feg_s, m, rel_at);
+        if (combine == MS_COMBINE_FOLD) {
+            render_env_split(&v->meg, &v->meg_s, sub_nz, m, rel_at);
+            meg_level = v->meg.level;
+        } else {
+            meg_level = env_split_advance(&v->meg, &v->meg_s, m, rel_at);
+        }
         /* PLFO pitch offset (semitones, +/-12). */
         {
             float semi = plfo_v * knob01(c->plfo_depth) * 12.0f;
@@ -977,6 +1032,9 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                                           sub_va, (int)m, (int)c->va_wave,
                                           va_dt, va_inv_dt, va_level, va_width);
             } else {
+                float stack_level = va_level
+                                  * enaga_reciprocal((float)stack_count);
+
                 for (i = 0; i < stack_count; i++) {
                     /* Per-voice detune in semitones: the knob's +/-50
                      * cents spread across the stack. */
@@ -986,7 +1044,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                     enaga_oscillator_add(&v->va_osc[i], sub_va, (int)m,
                                          (int)c->va_wave, dt_i,
                                          enaga_reciprocal(dt_i),
-                                         va_level * enaga_reciprocal((float)stack_count),
+                                         stack_level,
                                          va_width);
                 }
             }
@@ -999,22 +1057,26 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             float fdbk = knob01(c->fm_fdbk) * 0.9f;
             u32 dp_m = v->dp_mod;
             u32 dp_c = v->dp_fm;
+            /* Carrier deviation in turns per unit of modulator. */
+            float fm_dev = fm_index * v->dt_fm;
+
+            /* FOLD: VA + noise modulate the carrier frequency. */
+            float fold_dev = combine == MS_COMBINE_FOLD ? knob01(c->mix_camt) * v->dt_fm : 0.0f;
+            u32 square = c->fm_wave == 1u; /* modulator: sine, or its sign */
+
             for (i = 0; i < m; i++) {
-                float mod_s, mod_out, extra;
-                /* Modulator: sine, or square (sign of the sine). */
-                mod_s = enaga_sin_turns(enaga_unipolar(v->fm_mod.phase));
-                if (c->fm_wave == 1u) {
+                float mod_s = enaga_sin_turns(enaga_unipolar(v->fm_mod.phase));
+                float turns;
+
+                if (square) {
                     mod_s = mod_s >= 0.0f ? 1.0f : -1.0f;
                 }
-                mod_out = mod_s * mod_lvl + v->fm_prev * fdbk;
-                extra = mod_out * fm_index * v->dt_fm * 4294967296.0f;
-                if (combine == MS_COMBINE_FOLD) {
-                    /* FOLD: VA + noise modulate the carrier frequency. */
-                    extra += (sub_va[i] + sub_nz[i]) * knob01(c->mix_camt)
-                           * v->dt_fm * 4294967296.0f;
+                turns = (mod_s * mod_lvl + v->fm_prev * fdbk) * fm_dev;
+                if (fold_dev != 0.0f) {
+                    turns += (sub_va[i] + sub_nz[i]) * fold_dev;
                 }
                 v->fm_mod.phase += dp_m;
-                v->fm_car.phase += dp_c + (u32)(i32)extra;
+                v->fm_car.phase += dp_c + phase_inc(turns);
                 v->fm_prev = enaga_sin_turns(enaga_unipolar(v->fm_car.phase));
                 sub_fm[i] = v->fm_prev * fm_level;
             }
@@ -1032,17 +1094,9 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         /* --- VA for WARP (after the FM loop: the FM output scales the
          * VA phase increment, so the VA renders one sample at a time) --- */
         if (combine == MS_COMBINE_WARP) {
-            for (i = 0; i < m; i++) {
-                float one = 0.0f;
-                float dt_i = va_dt * (1.0f + sub_fm[i] * knob01(c->mix_camt));
-                if (dt_i < 0.0001f) {
-                    dt_i = 0.0001f;
-                }
-                enaga_oscillator_add(&v->va_osc[0], &one, 1, (int)c->va_wave,
-                                     dt_i, enaga_reciprocal(dt_i),
-                                     va_level, va_width);
-                sub_va[i] = one;
-            }
+            enaga_oscillator_warp(&v->va_osc[0], sub_va, sub_fm, (int)m,
+                                  (int)c->va_wave, va_dt, knob01(c->mix_camt),
+                                  va_level, va_width);
         }
         /* --- COMBINE into sub_work --- */
         {
@@ -1165,12 +1219,19 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                                   ENAGA_SVF_HIGH, sub_work, sub_work, (int)m);
                 break;
             case MS_FILT_NOTCH:
-                enaga_biquad_design(&v->bq_c, ENAGA_BIQUAD_NOTCH, cut_hz, q, 0.0f, ms_rate_f);
-                enaga_biquad_process(&v->bq, &v->bq_c, sub_work, sub_work, (int)m);
-                break;
             case MS_FILT_PEAK:
             default:
-                enaga_biquad_design(&v->bq_c, ENAGA_BIQUAD_PEAK, cut_hz, q, 0.0f, ms_rate_f);
+                if (cut_hz != v->bq_cut || q != v->bq_q
+                    || ms_rate_f != v->bq_rate || c->flt_type != v->bq_type) {
+                    v->bq_cut = cut_hz;
+                    v->bq_q = q;
+                    v->bq_rate = ms_rate_f;
+                    v->bq_type = c->flt_type;
+                    enaga_biquad_design(&v->bq_c,
+                                        c->flt_type == MS_FILT_NOTCH
+                                            ? ENAGA_BIQUAD_NOTCH : ENAGA_BIQUAD_PEAK,
+                                        cut_hz, q, 0.0f, ms_rate_f);
+                }
                 enaga_biquad_process(&v->bq, &v->bq_c, sub_work, sub_work, (int)m);
                 break;
             }
@@ -1179,8 +1240,21 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         if (c->mix_drive > 0u) {
             enaga_tanh_buffer(sub_work, (int)m, 1.0f + knob01(c->mix_drive) * 3.0f);
         }
-        enaga_compressor_process(&v->comp, sub_work, 0, (int)m, 0, 0);
-        enaga_dc_blocker_process(&v->dc, enaga_dc_blocker_coefficient(10.0f, ms_rate_f),
+        if (c->mix_crush > 0u) {
+            /* CRSH: 12 bits at 1 down to 2 bits at 127. */
+            float steps = enaga_exp2(11.0f - (float)(c->mix_crush - 1u) * (10.0f / 126.0f));
+            float step = enaga_reciprocal(steps);
+
+            for (i = 0; i < m; i++) {
+                sub_work[i] = (float)enaga_floor_int(sub_work[i] * steps + 0.5f) * step;
+            }
+        }
+        compress(&v->comp, sub_work, m);
+        if (dc_rate != ms_rate_f) {
+            dc_rate = ms_rate_f;
+            dc_coef = enaga_dc_blocker_coefficient(10.0f, ms_rate_f);
+        }
+        enaga_dc_blocker_process(&v->dc, dc_coef,
                                  sub_work, sub_work, (int)m);
         /* --- SUB sine (post-filter, follows the note one octave down) --- */
         if (c->va_sub != 0u) {
@@ -1234,7 +1308,10 @@ void ms_audition_step(void)
         ms_vec_render(1024u);
         w = ms_ring.write % MS_RING_FRAMES;
         for (i = 0; i < 1024u; i++) {
-            aud_ring[(w + i) % MS_RING_FRAMES] = sub_work[i];
+            aud_ring[w] = sub_work[i];
+            if (++w == MS_RING_FRAMES) {
+                w = 0;
+            }
         }
         ms_ring.write += 1024u;
         blocks++;
@@ -1249,6 +1326,7 @@ u32 ms_audition_peak(void)
 {
     u32 i;
     u32 n;
+    u32 at;
     float peak = 0.0f;
     n = ms_ring.write - ms_ring.read;
     if (n > MS_RING_FRAMES) {
@@ -1257,8 +1335,10 @@ u32 ms_audition_peak(void)
     if (n > 256u) {
         n = 256u;
     }
+    at = ms_ring.read % MS_RING_FRAMES;
     for (i = 0; i < n; i++) {
-        float s = aud_ring[(ms_ring.read + i) % MS_RING_FRAMES];
+        float s = aud_ring[at];
+        at = at + 1u == MS_RING_FRAMES ? 0u : at + 1u;
         if (s < 0.0f) {
             s = -s;
         }
@@ -1273,6 +1353,7 @@ void ms_audition_mix(float *out_l, float *out_r, u32 frames)
 {
     u32 i;
     u32 n;
+    u32 at;
     if (out_l == 0 || out_r == 0 || frames == 0u) {
         return;
     }
@@ -1283,8 +1364,10 @@ void ms_audition_mix(float *out_l, float *out_r, u32 frames)
     if (n > frames) {
         n = frames;
     }
+    at = ms_ring.read % MS_RING_FRAMES;
     for (i = 0; i < n; i++) {
-        float s = aud_ring[(ms_ring.read + i) % MS_RING_FRAMES];
+        float s = aud_ring[at];
+        at = at + 1u == MS_RING_FRAMES ? 0u : at + 1u;
         float l = out_l[i] + s;
         float r = out_r[i] + s;
         if (l > 1.0f) {
@@ -1333,6 +1416,7 @@ static void wav_close(void)
 
 static void render_fail(u32 err)
 {
+    ms_render.err = err;
     wav_close();
     if (ms_render.fil != 0) {
         (void)FILE_SYNC(ms_render.fil);
@@ -1366,31 +1450,6 @@ void ms_render_init(void)
     ms_render.kit = 0;
     ms_render.kit_pad = 0;
     release_frame = 0xFFFFFFFFu;
-}
-
-void ms_default_filename(u8 note, char *out13)
-{
-    u32 n = note;
-    u32 oct = 0;
-    u32 pc;
-    const char *nm;
-    u32 i = 0;
-    while (n >= 12u) {
-        n -= 12u;
-        oct++;
-    }
-    pc = n;
-    nm = pitch_names[pc];
-    out13[0] = 'M'; out13[1] = 'S'; out13[2] = '_';
-    i = 3;
-    while (nm[i - 3u] != 0) {
-        out13[i] = nm[i - 3u];
-        i++;
-    }
-    out13[i] = (char)('0' + (oct - 1u));
-    i++;
-    out13[i] = '.'; out13[i + 1] = 'w'; out13[i + 2] = 'a'; out13[i + 3] = 'v';
-    out13[i + 4] = 0;
 }
 
 static void rebuild_path(void)
@@ -1462,6 +1521,26 @@ static void set_name_base_from_default(u8 note)
     ms_name_set(n);
 }
 
+static u32 render_frames(void)
+{
+    u32 secs = ms_cfg.rnd_secs;
+
+    return (secs < MS_SECS_MIN ? MS_SECS_MIN : secs) * MS_RATE;
+}
+
+/* Replace a file. Opening it first means a card that will not open files
+ * keeps the old one (there is no rename to do better with). */
+static void *open_fresh(const char *path)
+{
+    void *f = FILE_OPEN(path, MODE_APPEND_WRITE);
+
+    if (f == 0 || FILE_CLOSE(f) != 0u) {
+        return 0;
+    }
+    (void)FILE_UNLINK(path);
+    return FILE_OPEN(path, MODE_APPEND_WRITE);
+}
+
 static u32 open_render_file(void)
 {
     u32 r;
@@ -1487,8 +1566,7 @@ static u32 open_render_file(void)
         }
     }
     release_frame = ms_render.frames_total - rel_frames;
-    (void)FILE_UNLINK(ms_render.path); /* ignore: file may not exist */
-    ms_render.fil = FILE_OPEN(ms_render.path, MODE_APPEND_WRITE);
+    ms_render.fil = open_fresh(ms_render.path);
     if (ms_render.fil == 0) {
         return 0xFFFEu;
     }
@@ -1501,7 +1579,7 @@ static u32 open_render_file(void)
     return 0u;
 }
 
-static u32 finish_render_file(void)
+static u32 patch_render_header(void)
 {
     u32 r;
     u32 data_bytes = ms_render.frames_total * 4u;
@@ -1523,11 +1601,16 @@ static u32 finish_render_file(void)
     if (r != 0u) {
         return r;
     }
-    r = FILE_SYNC(ms_render.fil);
-    if (r != 0u) {
-        return r;
-    }
-    return FILE_CLOSE(ms_render.fil);
+    return FILE_SYNC(ms_render.fil);
+}
+
+/* Closes the file whether or not the header could be finished. */
+static u32 finish_render_file(void)
+{
+    u32 r = patch_render_header();
+    u32 c = FILE_CLOSE(ms_render.fil);
+
+    return r != 0u ? r : c;
 }
 
 /* --- STK kit job: 15 pads, each the synth voice at kit_notes[p] --- */
@@ -1655,9 +1738,15 @@ static u32 wav_render(u32 n)
         float t = (float)wav_frac[q] * (1.0f / 65536.0f);
         float gain = 1.0f;
         /* upper voices run out of file before the pad ends */
-        u32 r = i < ms_wav.frames ? wav_need(lo, i + 2u) : 0u;
-        if (r != 0u) {
-            return r;
+        int live = i < ms_wav.frames;
+        u32 need = i + 2u < ms_wav.frames ? i + 2u : ms_wav.frames - 1u;
+        u32 off[4], j;
+        /* refill only when the taps leave the window */
+        if (live && (lo < wav_win_at || need >= wav_win_at + wav_win_n)) {
+            u32 r = wav_need(lo, i + 2u);
+            if (r != 0u) {
+                return r;
+            }
         }
         if (wav_cut && frame + WAV_FADE >= wav_len) {
             gain = (float)(wav_len - 1u - frame) * (1.0f / (float)WAV_FADE);
@@ -1673,18 +1762,23 @@ static u32 wav_render(u32 n)
                 gain *= (float)frame * (1.0f / (float)WAV_SLICE_IN);
             }
         }
+        for (j = 0; j < 4u; j++) { /* sample offsets of the taps; ~0 = past the end */
+            u32 at = j == 0u ? lo : i + j - 1u;
+            off[j] = live && at < ms_wav.frames ? (at - wav_win_at) * ch : 0xFFFFFFFFu;
+        }
+        if (kit_nv > 1u) {
+            gain *= 0.5f;
+        }
         for (c = 0; c < ch; c++) {
             float x[4], v;
             i32 s;
-            u32 j;
             for (j = 0; j < 4u; j++) {
-                u32 at = j == 0u ? lo : i + j - 1u;
-                x[j] = i < ms_wav.frames && at < ms_wav.frames ? (float)in[(at - wav_win_at) * ch + c] : 0.0f;
+                x[j] = off[j] != 0xFFFFFFFFu ? (float)in[off[j] + c] : 0.0f;
             }
             v = x[1] + 0.5f * t * (x[2] - x[0] +
                     t * (2.0f * x[0] - 5.0f * x[1] + 4.0f * x[2] - x[3] +
                     t * (3.0f * (x[1] - x[2]) + x[3] - x[0])));
-            v *= kit_nv > 1u ? gain * 0.5f : gain;
+            v *= gain;
             s = (i32)(v + (v >= 0.0f ? 0.5f : -0.5f));
             if (q) {
                 s += (short)obuf[k * ch + c];
@@ -1864,8 +1958,7 @@ static u32 kit_open(void)
             return 0xFFFDu;
         }
     }
-    (void)FILE_UNLINK(ms_render.path);
-    ms_render.fil = FILE_OPEN(ms_render.path, MODE_APPEND_WRITE);
+    ms_render.fil = open_fresh(ms_render.path);
     if (ms_render.fil == 0) {
         return 0xFFFEu;
     }
@@ -1970,11 +2063,6 @@ static u32 kit_step(void)
                     v = 1.0f;
                 }
                 s = (i32)(v * 32767.0f + (v >= 0.0f ? 0.5f : -0.5f));
-                if (s < -32768) {
-                    s = -32768;
-                } else if (s > 32767) {
-                    s = 32767;
-                }
                 obuf[done + i] = (u16)(s & 0xFFFF);
             }
             done += m;
@@ -1996,8 +2084,10 @@ static u32 kit_step(void)
                 if (r == 0u) {
                     r = FILE_SYNC(ms_render.fil);
                 }
-                if (r == 0u) {
-                    r = FILE_CLOSE(ms_render.fil);
+                {
+                    u32 cl = FILE_CLOSE(ms_render.fil);
+
+                    r = r != 0u ? r : cl;
                 }
                 ms_render.fil = 0;
                 wav_close();
@@ -2027,6 +2117,9 @@ void ms_render_begin(const ms_config_t *c)
     u32 i;
     u32 exists;
     (void)c;
+    if (ms_render.state == MS_R_RENDERING) {
+        return; /* one render at a time */
+    }
     ms_render.kit = 0;
     for (i = 0; i < 3u; i++) {
         (void)FILE_MKDIR(pool_dirs[i]); /* ignore: may already exist */
@@ -2042,7 +2135,7 @@ void ms_render_begin(const ms_config_t *c)
         set_text_status("OVERWRITE?");
         return;
     }
-    ms_render.frames_total = (u32)ms_cfg.rnd_secs * MS_RATE;
+    ms_render.frames_total = render_frames();
     ms_render.blocks_total = (ms_render.frames_total + 4095u) / 4096u;
     if (open_render_file() != 0u) {
         render_fail(0xFFFEu);
@@ -2069,7 +2162,7 @@ void ms_overwrite_confirm(void)
         kit_status();
         return;
     }
-    ms_render.frames_total = (u32)ms_cfg.rnd_secs * MS_RATE;
+    ms_render.frames_total = render_frames();
     ms_render.blocks_total = (ms_render.frames_total + 4095u) / 4096u;
     r = open_render_file(); /* unlinks first, then opens */
     if (r != 0u) {
@@ -2085,6 +2178,11 @@ void ms_overwrite_cancel(void)
     if (ms_render.state != MS_R_OVERWRITE_ASK) {
         return;
     }
+    if (ms_render.fil != 0) {
+        (void)FILE_CLOSE(ms_render.fil);
+        ms_render.fil = 0;
+    }
+    wav_close();
     ms_render.overwrite_ask = 0;
     ms_render.kit = 0;
     ms_render.state = MS_R_IDLE; /* back to the filename pane */
@@ -2151,11 +2249,6 @@ u32 ms_render_step(void)
                     v = 1.0f;
                 }
                 s = (i32)(v * 32767.0f + (v >= 0.0f ? 0.5f : -0.5f));
-                if (s < -32768) {
-                    s = -32768;
-                } else if (s > 32767) {
-                    s = 32767;
-                }
                 obuf[chunk_frames * 2u + i * 2u] = (u16)(s & 0xFFFF);
                 obuf[chunk_frames * 2u + i * 2u + 1u] = (u16)(s & 0xFFFF);
             }

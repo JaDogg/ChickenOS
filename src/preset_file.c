@@ -4,7 +4,6 @@
 #include "preset_file.h"
 #include "shared.h"
 #include "ui_synth.h"
-#include "ui_macros.h"
 #include "ui_presets.h"
 
 typedef void *(*file_open_fn)(const char *path, u32 mode);
@@ -308,16 +307,21 @@ static int write_file(const char *path, u8 *buf, u32 n)
     void *f;
     u32 cnt, r;
 
-    (void)FILE_UNLINK_P(path);
+    /* open before unlinking, so a card that opens nothing keeps the old file */
     f = FILE_OPEN_P(path, PF_MODE_APPEND);
+    if (f && FILE_CLOSE_P(f) == 0u) {
+        (void)FILE_UNLINK_P(path);
+        f = FILE_OPEN_P(path, PF_MODE_APPEND);
+    } else {
+        f = 0;
+    }
     if (!f) {
         pf_set_status("OPEN FAIL");
         return PF_ERR_OPEN;
     }
     cnt = n;
     r = FILE_WRITE_P(f, buf, &cnt);
-    (void)FILE_CLOSE_P(f);
-    if (r != 0u || cnt != n) {
+    if (FILE_CLOSE_P(f) != 0u || r != 0u || cnt != n) {
         pf_set_status("WRITE FAIL");
         return PF_ERR_IO;
     }
@@ -489,6 +493,5 @@ void pf_load_factory(u8 which)
     }
     pf_corner_name[j][PF_NAME] = 0;
     ms_vec_commit();
-    macro_on_preset_load(which);
     pf_set_status("LOADED");
 }

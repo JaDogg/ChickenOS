@@ -145,55 +145,72 @@ unsigned seq_first_used(unsigned *kind, unsigned *seq)
     return 0;
 }
 
-unsigned seq_events(unsigned kind, unsigned seq, SmfEvent *ev, unsigned cap, unsigned *notes)
+/* The unit at (step, pad) as pitch | vel << 8; EMPTY past the end or unused. */
+#define EMPTY 0xFFFFFFFFu
+static unsigned cell(const unsigned char *s, unsigned stride, unsigned pad, int step)
+{
+    unsigned i;
+
+    if (step < 0) {
+        return EMPTY;
+    }
+    i = (unsigned)step * stride + pad;
+    if (i >= UNITS || s[8u * i] == 0xFFu) {
+        return EMPTY;
+    }
+    return (unsigned)s[8u * i] | ((unsigned)s[8u * i + 1u] << 8);
+}
+
+static SmfEvent *note(SmfEvent *ev, unsigned tick, unsigned kind, unsigned unit, unsigned track)
+{
+    ev->tick = tick;
+    ev->kind = kind;
+    ev->pitch = unit & 0xFFu;
+    ev->vel = kind ? unit >> 8 : 0u;
+    ev->track = track;
+    return ev + 1;
+}
+
+unsigned seq_last_tick(unsigned kind)
+{
+    return kind < ntracks ? UNITS / kstride[kind] + DRUM_GATE : 0u;
+}
+
+/* Equal consecutive units on a pad are one held note. A single drum hit
+ * gets DRUM_GATE steps. */
+unsigned seq_tick_events(unsigned kind, unsigned seq, unsigned tick, SmfEvent *out)
 {
     const unsigned char *s = sqdt(kind, seq);
-    unsigned stride = kind < ntracks ? kstride[kind] : 0;
-    unsigned ty = kind < ntracks ? kinst[kind] : 0u;
-    unsigned char op[15], ov[15];
-    unsigned oe[15], os[15], ocnt[15];
-    unsigned n = 0, i, pad, nn = 0;
-    if (!s || !stride) {
-        *notes = 0;
+    SmfEvent *p = out;
+    unsigned pad, stride, ty;
+    int t = (int)tick;
+
+    if (!s) {
         return 0;
     }
-    for (pad = 0; pad < 15u; pad++) {
-        ocnt[pad] = 0;
-    }
-#define FLUSH(P) do { \
-        unsigned off_ = (ty == 0u && ocnt[P] == 1u) ? os[P] + DRUM_GATE : oe[P]; \
-        if (n + 2u <= cap) { \
-            ev[n].tick = os[P]; ev[n].kind = 1; ev[n].pitch = op[P]; ev[n].vel = ov[P]; ev[n].track = (unsigned char)ty; n++; \
-            ev[n].tick = off_; ev[n].kind = 0; ev[n].pitch = op[P]; ev[n].vel = 0; ev[n].track = (unsigned char)ty; n++; \
-        } \
-        nn++; ocnt[P] = 0; \
-    } while (0)
-    for (i = 0; i < UNITS; i++) {
-        const unsigned char *u = s + 8u * i;
-        unsigned tick = i / stride;
-        if (u[0] == 0xFFu) {
-            continue;
-        }
-        pad = i % stride;
-        if (ocnt[pad] && op[pad] == u[0] && ov[pad] == u[1] && oe[pad] == tick) {
-            oe[pad] = tick + 1u;
-            ocnt[pad]++;
-        } else {
-            if (ocnt[pad]) {
-                FLUSH(pad);
-            }
-            op[pad] = u[0];
-            ov[pad] = u[1];
-            os[pad] = tick;
-            oe[pad] = tick + 1u;
-            ocnt[pad] = 1u;
-        }
-    }
+    stride = kstride[kind];
+    ty = kinst[kind];
     for (pad = 0; pad < stride; pad++) {
-        if (ocnt[pad]) {
-            FLUSH(pad);
+        unsigned now = cell(s, stride, pad, t);
+        unsigned was = cell(s, stride, pad, t - 1);
+
+        if (now != EMPTY && now != was) {
+            p = note(p, tick, 1u, now, ty);
+        }
+        /* a held note ends here */
+        if (was != EMPTY && now != was
+            && (ty != 0u || cell(s, stride, pad, t - 2) == was)) {
+            p = note(p, tick, 0u, was, ty);
+        }
+        if (ty == 0u && t >= (int)DRUM_GATE) {
+            int start = t - (int)DRUM_GATE;
+            unsigned hit = cell(s, stride, pad, start);
+
+            if (hit != EMPTY && hit != cell(s, stride, pad, start - 1)
+                && hit != cell(s, stride, pad, start + 1)) {
+                p = note(p, tick, 0u, hit, ty);
+            }
         }
     }
-    *notes = nn;
-    return n;
+    return (unsigned)(p - out);
 }

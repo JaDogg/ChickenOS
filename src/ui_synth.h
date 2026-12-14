@@ -5,10 +5,8 @@
 #include "ui_pics.h"
 
 void ui_synth_init(void);
-void ui_synth_mark_slot(u8 slot);
 void ui_slot_rename_user(u8 slot);
 const char *ui_slot_name(u8 slot);
-u8 ui_synth_slot_used(u8 slot);
 
 void ui_chrome(void *canvas, UiTextFn text, const char *title, const char *hint);
 void ui_synth_draw(void *canvas, u8 tab, u8 sub, UiTextFn text);

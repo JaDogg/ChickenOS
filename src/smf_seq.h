@@ -13,8 +13,10 @@ unsigned seq_file_stem(unsigned t, char *out); /* <= 5 chars, returns length */
 const char *seq_track_name(unsigned t);       /* 4 chars A-Z0-9_, NUL-terminated */
 /* Notes in (kind, seq), 0 if none/not found. */
 unsigned seq_note_count(unsigned kind, unsigned seq);
-/* Fill ev (cap entries); returns events written. *notes gets note count. */
-unsigned seq_events(unsigned kind, unsigned seq, SmfEvent *ev, unsigned cap, unsigned *notes);
+/* Events of (kind, seq) at one tick, unsorted; out holds SMF_TICK_MAX.
+ * Ticks run 0 .. seq_last_tick(kind). */
+unsigned seq_tick_events(unsigned kind, unsigned seq, unsigned tick, SmfEvent *out);
+unsigned seq_last_tick(unsigned kind);
 /* First (kind,seq) with notes at/after the given start; returns 1 if found. */
 unsigned seq_first_used(unsigned *kind, unsigned *seq);
 #endif

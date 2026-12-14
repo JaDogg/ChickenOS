@@ -7,11 +7,6 @@ static int iclamp(int v, int lo, int hi)
     return v;
 }
 
-/* NOTE: combine labels live in UI_SYNTH_PLAN E_COMB_N; ui_fmt.h has PI_MIX_COMBINE only */
-static const char *const E_COMB_N[] = {
-    "SUM", "FOLD", "RING", "AMIX", "XOR", "SYNC", "GATE", "FLIP", "WARP"
-};
-
 static int soft(int x, int drv)
 {
     int g = 1 + drv / 16;
@@ -62,25 +57,17 @@ void pic_lfo(const u8 *c, int base_pi)
             prev = y;
         }
     }
-    /* sub label: "P" "A" "F" box top-left = which LFO page */
-    (void)wave;
 }
 
 void pic_mix(const u8 *c)
 {
     int px, prev_y = 45;
-    int ci = enum_idx(E_COMBINE, c[PI_MIX_COMBINE]);
-    const char *cn = E_COMB_N[iclamp(ci, 0, 8)];
     int drv = c[PI_MIX_DRIVE];
 
     vmeter(10, c[PI_MIX_VA], G_MID);
     vmeter(30, c[PI_MIX_FM], G_MID);
     vmeter(50, c[PI_MIX_NZ], G_MID);
     vmeter(72, c[PI_MIX_MASTER], G_HI);
-
-    gfx_fill(88, 19, 38, 10, G_INV_BG);
-    (void)cn;
-    /* TODO: combine name centred x 88..125 y 18 inverted (no UiTextFn) */
 
     gfx_rect(92, 30, 30, 30, G_FRAME);
     for (px = 0; px < 30; px++) {

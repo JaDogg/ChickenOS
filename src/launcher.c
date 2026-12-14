@@ -16,7 +16,6 @@ extern unsigned fx_audition_installed, fx_audition_why, fx_audition_active, fx_a
 #include "ui_style.h"
 #include "ui_synth.h"
 #include "ui_synth_tab.h"
-#include "ui_macros.h"
 #include "ui_presets.h"
 #include "preset_file.h"
 #include "scale_table.h"
@@ -69,7 +68,7 @@ typedef void (*text_fn)(void *canvas, const char *text, const Point *pos,
 #define ENC_VALUE 4
 
 /* Fixed tag (no __DATE__: replay and browser patcher bytes must match). */
-#define CHICKEN_BUILD "R30"
+#define CHICKEN_BUILD "R31"
 
 enum { S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG, S_PRESET, S_WAV, S_CORNER, S_SKIP, S_SLICE };
 /* EXTRA menu rows. The last one shows the build tag; with -DDIAGNOSTIC_DEBUG
@@ -193,12 +192,13 @@ static void launcher_text(void *canvas, const char *s, int x, int y, int grey)
     text(canvas, s, x, y, grey);
 }
 
+/* every caller builds into line[]; longer text is cut */
 static void append(char *d, const char *s)
 {
     while (*d) {
         d++;
     }
-    while (*s) {
+    while (*s && d < line + sizeof line - 1u) {
         *d++ = *s++;
     }
     *d = 0;
@@ -260,13 +260,10 @@ static void append_n(char *d, const char *s, u32 max)
 
 static void do_action(u8 act)
 {
-    if (act == ACT_NONE) {
+    if (act == ACT_NONE || ms_render.state == MS_R_RENDERING) {
         return;
-    } else if (act == ACT_NAME) {
-        name_owner = 0;
-        ms_render_arm_defaults();
-        state = S_NAME;
     } else if (act == ACT_RENDER) {
+        name_owner = 0; /* a stale owner would make the ask popup drive the SMF flow */
         ms_render_begin(&ms_cfg);
         if (ms_render.state == MS_R_OVERWRITE_ASK) {
             state = S_ASK;
@@ -430,9 +427,7 @@ static void preset_key(u32 bit)
         (void)pf_delete(PF_VECTOR, pr_row);
         pf_scan(PF_VECTOR);
     } else if (bit == KEY_OK) {
-        if (pf_load(PF_VECTOR, pr_row) == PF_OK) {
-            macro_on_preset_load(0xFFu); /* macros back to default targets */
-        }
+        (void)pf_load(PF_VECTOR, pr_row);
     } else if (bit == KEY_ENC_A) {
         pr_confirm = CONFIRM_SAVE;
     } else if (bit == KEY_DELETE) {
@@ -503,7 +498,7 @@ static void ep_key(u32 bit)
         if (ep_row + 1u < EP_ROWS) {
             ep_row++;
         } else {
-            sub = 0;
+            sub = ST_VEC_PRESET_PAGE - 1u;
         }
         return;
     }
@@ -525,8 +520,8 @@ static void ep_key(u32 bit)
             pf_load_factory(ep_row);
         } else if (!used) {
             pf_set_status("EMPTY");
-        } else if (pf_load(PF_ENGINE, slot) == PF_OK) {
-            macro_on_preset_load(0xFFu);
+        } else {
+            (void)pf_load(PF_ENGINE, slot);
         }
     } else if (bit == KEY_ENC_A) {
         pr_confirm = CONFIRM_SAVE;
@@ -553,7 +548,6 @@ static void reset_synth(void)
 {
     ms_config_defaults(&ms_cfg);
     ui_synth_init(); /* reseeds the 8 slots and the corner map */
-    macro_on_preset_load(0xFFu);
     pf_names_reset();
     tab = 0;
     sub = 0;
@@ -785,9 +779,9 @@ static void name_step(int d)
     *b = c;
 }
 
-static void name_row_next(void)
+static void name_row_turn(int d)
 {
-    name_row = (u8)(name_row == 4u ? 0u : name_row + 1u);
+    name_row = (u8)((name_row + (d > 0 ? 1u : 4u)) % 5u);
 }
 
 static void name_case_toggle(void)
@@ -966,8 +960,10 @@ static void draw_skip(void *canvas)
     append(line, "BLOCKS ");
     dec(line, sb_blocks());
     text(canvas, line, 4, 80, G_DIM);
-    text(canvas, st == SB_OFF ? "records all output" : st == SB_HELD ? "FUNC+CLR:DISCARD" : "FUNC+CLR:STOP", 4, 93, G_DIM);
-    text(canvas, "CLR:BACK", 4, 104, G_DIM);
+    if (st != SB_SAVING) { /* CLR keys are ignored while the WAV is written */
+        text(canvas, st == SB_OFF ? "records all output" : st == SB_HELD ? "FUNC+CLR:DISCARD" : "FUNC+CLR:STOP", 4, 93, G_DIM);
+        text(canvas, "CLR:BACK", 4, 104, G_DIM);
+    }
 }
 
 static void skip_key(u32 bit)
@@ -989,6 +985,8 @@ static void skip_key(u32 bit)
             }
             edit_name(5u, name);
         }
+    } else if (sb_state() == SB_SAVING) {
+        return;
     } else if (bit == KEY_DELETE) {
         sb_stop();
     } else if (bit == KEY_CLR) {
@@ -1144,6 +1142,8 @@ static void kitcfg_enter(void)
     }
     kit_row = 0;
     kit_dirty = 0;
+    kit_slice = 0;
+    kit_chord = 0;
     ms_wav.on = 0;
     kit_name_auto();
     state = S_KITCFG;
@@ -1558,7 +1558,7 @@ static void synth_key(u32 bit)
     u8 np = ui_synth_npage(tab);
 
     if (on_engine_presets() && bit != KEY_LEFT && bit != KEY_RIGHT
-        && (bit != KEY_CLR || pr_confirm)) {
+        && bit != KEY_EDIT && (bit != KEY_CLR || pr_confirm)) {
         ep_key(bit);
         return;
     }
@@ -1583,12 +1583,9 @@ static void synth_key(u32 bit)
     } else if (bit == KEY_EDIT && tab == SPIC_VEC) {
         ct_enter();
     } else if (bit == KEY_CLR) {
-        if (ms_render.state == MS_R_RENDERING) {
-            ms_render_abort();
-        } else {
-            fx_audition_restore();
-            state = S_MENU;
-        }
+        ms_render_abort(); /* no-op when nothing renders */
+        fx_audition_restore();
+        state = S_MENU;
     }
     if (on_engine_presets() && (bit == KEY_UP || bit == KEY_DOWN)) {
         ep_row = (u8)(bit == KEY_UP ? EP_ROWS - 1u : 0u); /* arrived on the list */
@@ -1736,6 +1733,9 @@ int c_key(void *self, void *ev)
         if (ms_render.state == MS_R_OVERWRITE_ASK) {
             ms_overwrite_cancel();
         }
+        if (ms_render.state == MS_R_RENDERING) {
+            ms_render_abort();
+        }
         sb_abort();
         func_held = 0;
         state = S_MENU;
@@ -1861,12 +1861,12 @@ static void value_turn(int delta)
         ct_key(ct_row == 0u || ct_row == 2u ? more : next);
     } else if (state == S_SYNTH) {
         if (on_engine_presets()) {
-            /* stay on the list: the arrows leave the page at its ends */
-            if (delta > 0 ? ep_row + 1u < EP_ROWS : ep_row > 0u) {
-                ep_key(next);
-            }
+            ep_key(next); /* past either end leaves the page, like the arrows */
         } else {
-            ui_synth_knob(tab, sub, ui_synth_focus(), delta);
+            /* corner page: V turns the selected corner, not the last knob touched */
+            u8 enc = tab == SPIC_VEC && sub == 0u ? ms_vec_edit : ui_synth_focus();
+
+            ui_synth_knob(tab, sub, enc, delta);
         }
     }
 }
@@ -1883,9 +1883,9 @@ int c_knob(void *self, int encoder, int delta)
         if (encoder == 0) {
             name_move(delta > 0 ? 1 : -1); /* A: cursor */
         } else if (encoder == 1) {
-            name_row_next();               /* B: letter row */
+            name_row_turn(delta);          /* B: letter row */
         } else {
-            name_step(delta > 0 ? 1 : -1); /* V = encoder 5 */
+            name_step(delta > 0 ? 1 : -1); /* VALUE knob, index 4 */
         }
         return 0;
     }

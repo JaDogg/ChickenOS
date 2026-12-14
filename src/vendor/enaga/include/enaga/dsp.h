@@ -70,6 +70,9 @@ void enaga_oscillator_add(enaga_oscillator *o, float *out, int n, int wave, floa
 static inline void enaga_oscillator_advance(enaga_oscillator *o, int n, float dt) {
     o->phase += (uint32_t)n * (uint32_t)(int32_t)(dt * 4294967296.0f);
 }
+/* Per-sample pitch: out[i] = level x the wave at base_dt x (1 + mod[i] x amt). */
+void enaga_oscillator_warp(enaga_oscillator *o, float *out, const float *mod, int n, int wave, float base_dt,
+                           float amt, float level, float width);
 /* Hard sync: adds level x the wave of o, its phase restarted whenever master's wraps, to out. master (dt_m, with
  * inv_dt_m = 1 / dt_m) is read, not moved on: call this before rendering master's own block. Every jump, the
  * restarts' and the wave's own, is band-limited by a correction spread over two samples, so each sample is
@@ -385,6 +388,7 @@ static inline float enaga_envelope_step(enaga_envelope *e, const enaga_envelope_
     return e->level = l;
 }
 /* n steps into out: the same values as n calls of enaga_envelope_step. */
+void enaga_envelope_advance(enaga_envelope *e, const enaga_envelope_shape *s, int n); /* render, no buffer */
 void enaga_envelope_render(enaga_envelope *e, const enaga_envelope_shape *s, float *out, int n);
 
 /* ---- Parameter smoothing: a one-pole glide towards a target, so knob changes do not click ---- */

@@ -34,10 +34,10 @@ const char PLAB[ST_NPARAM][5] = {
     [PI_VA_WAVE]="WAVE",[PI_VA_STACK]="UNI",[PI_VA_DETUNE]="DET",[PI_VA_LEVEL]="LVL",
     [PI_VA_PULSEW]="PW",[PI_VA_SYNC]="SYNC",[PI_VA_SUB]="SUB",[PI_VA_GLIDE]="GLID",
     [PI_FM_RATIO]="MULT",[PI_FM_INDEX]="INDX",[PI_FM_LEVEL]="LVL",[PI_FM_FDBK]="FDBK",
-    [PI_FM_WAVE]="WAVE",[PI_FM_DETUNE]="DET",[PI_FM_MODLVL]="MOD",[PI_FM_4OP]="4OP",
+    [PI_FM_WAVE]="WAVE",[PI_FM_DETUNE]="DET",[PI_FM_MODLVL]="MOD",[PI_FM_4OP]="FOCT",
     [PI_NZ_TYPE]="TYPE",[PI_NZ_LEVEL]="LVL",[PI_NZ_LPCUT]="LPF",[PI_NZ_TONE]="TONE",
     [PI_MIX_VA]="VA",[PI_MIX_FM]="FM",[PI_MIX_NZ]="NZ",[PI_MIX_COMBINE]="COMB",
-    [PI_MIX_CAMT]="AMT",[PI_MIX_DRIVE]="DRV",[PI_MIX_WIDTH]="WIDE",[PI_MIX_MASTER]="MST",
+    [PI_MIX_CAMT]="AMT",[PI_MIX_DRIVE]="DRV",[PI_MIX_WIDTH]="CRSH",[PI_MIX_MASTER]="MST",
     [PI_FLT_TYPE]="TYPE",[PI_FLT_CUT]="CUT",[PI_FLT_RESO]="RESO",[PI_FLT_KEYTRK]="KEY",
     [PI_FLT_FEGD]="ENV",[PI_FLT_LFORATE]="LRT",[PI_FLT_LFOD]="LDEP",[PI_FLT_C2D]="C2",
     [PI_AEG_A]="ATK",[PI_AEG_D]="DEC",[PI_AEG_S]="SUS",[PI_AEG_R]="REL",
@@ -58,7 +58,7 @@ const pmeta_t PMETA[ST_NPARAM] = {
     [PI_VA_WAVE]={K_ENUM,0},[PI_VA_STACK]={K_ENUM,1},[PI_VA_DETUNE]={K_CENTS,0},[PI_VA_LEVEL]={K_PCT,0},
     [PI_VA_PULSEW]={K_PCT,0},[PI_VA_SYNC]={K_PCT,0},[PI_VA_SUB]={K_PCT,0},[PI_VA_GLIDE]={K_MS,124},
     [PI_FM_RATIO]={K_ENUM,2},[PI_FM_INDEX]={K_TENTHS,0},[PI_FM_LEVEL]={K_PCT,0},[PI_FM_FDBK]={K_PCT,0},
-    [PI_FM_WAVE]={K_ENUM,7},[PI_FM_DETUNE]={K_CENTS,0},[PI_FM_MODLVL]={K_PCT,0},[PI_FM_4OP]={K_ONOFF,0},
+    [PI_FM_WAVE]={K_ENUM,7},[PI_FM_DETUNE]={K_CENTS,0},[PI_FM_MODLVL]={K_PCT,0},[PI_FM_4OP]={K_ENUM,13},
     [PI_NZ_TYPE]={K_ENUM,3},[PI_NZ_LEVEL]={K_PCT,0},[PI_NZ_LPCUT]={K_HZ,0},[PI_NZ_TONE]={K_PCT,0},
     [PI_MIX_VA]={K_PCT,0},[PI_MIX_FM]={K_PCT,0},[PI_MIX_NZ]={K_PCT,0},[PI_MIX_COMBINE]={K_ENUM,5},
     [PI_MIX_CAMT]={K_PCT,0},[PI_MIX_DRIVE]={K_PCT,0},[PI_MIX_WIDTH]={K_PCT,0},[PI_MIX_MASTER]={K_PCT,0},
@@ -94,12 +94,13 @@ static const char *const N_MODE[] = {"MORPH", "XFADE"};
 static const char *const N_QUAL[] = {"HI", "MID", "LOFI"};
 static const char *const N_OCT[] = {"-3", "-2", "-1", "0", "+1", "+2", "+3"};
 
+static const char *const N_FOCT[] = {"0", "+1", "+2", "-1", "-2"};
 static const char *const N_VECW[] = {"SIN", "TRI", "SAW", "RND"};
 
-static const struct { const char *const *n; u8 maxv; } ENUMS[13] = {
+static const struct { const char *const *n; u8 maxv; } ENUMS[14] = {
     {N_WAVE, 3}, {N_STACK, 3}, {N_RATIO, 2}, {N_NZT, 1}, {N_FILT, 7},
     {N_COMB, 8}, {N_LFOW, 4}, {N_FMW, 1}, {N_DEST, 2},
-    {N_MODE, 1}, {N_QUAL, 2}, {N_OCT, 6}, {N_VECW, 3},
+    {N_MODE, 1}, {N_QUAL, 2}, {N_OCT, 6}, {N_VECW, 3}, {N_FOCT, 4},
 };
 
 void synth_val_text(char *s, int pi, u8 v)
@@ -127,7 +128,10 @@ void synth_val_text(char *s, int pi, u8 v)
 
 u8 synth_pmax(int pi)
 {
-    u8 k = PMETA[pi].kind;
+    u8 k;
+
+    if (pi < 0 || pi >= (int)ST_NPARAM) return 0; /* B-m6 */
+    k = PMETA[pi].kind;
 
     if (k == K_ENUM) return ENUMS[PMETA[pi].arg].maxv;
     if (k == K_SLOT) return 7;
@@ -137,7 +141,10 @@ u8 synth_pmax(int pi)
 
 u8 synth_is_stepped(int pi)
 {
-    u8 k = PMETA[pi].kind;
+    u8 k;
+
+    if (pi < 0 || pi >= (int)ST_NPARAM) return 0;
+    k = PMETA[pi].kind;
 
     return k == K_ENUM || k == K_ONOFF;
 }
