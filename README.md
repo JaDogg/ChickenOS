@@ -8,6 +8,9 @@ Consider supporting me by purchasing or donating on my [itch.io page](https://pa
 
 Chicken OS is an unofficial firmware extension for the Sonicware SmplTrek. It patches a **stock 3.2.174** update image in your browser—this repository does **not** ship Sonicware firmware. You provide your own stock file; the patcher checks its hash and applies the published recipe.
 
+AI Usage:
+Models used and for what - Grok 4.7 medium (implementation), Composer 2.5 (implementation), Sonnet 5.5 low (orchestration, planning, UI, implementation, basic reviews), Muse Wonder (review, research, orchestration, graphics), Sol 6.2 medium (planning)
+
 ## Features
 
 - **Macro synth** — vector synthesis UI with oscillators, FM, filters, envelopes, LFOs, and engine presets
