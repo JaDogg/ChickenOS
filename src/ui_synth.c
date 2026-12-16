@@ -52,7 +52,7 @@ void ui_chrome(void *canvas, UiTextFn text, const char *title, const char *hint)
 
 static const u8 PIC_MAP[ST_NTAB] = {
     PIC_NONE, PIC_OSC, PIC_FM, PIC_NOISE, PIC_MIX, PIC_FILTER,
-    PIC_ENV, PIC_ENV, PIC_ENV, PIC_LFO, PIC_OUT
+    PIC_ENV, PIC_ENV, PIC_ENV, PIC_LFO, PIC_OUT, PIC_NONE
 };
 
 static u8 focus_enc;
@@ -99,8 +99,8 @@ void ui_synth_draw(void *canvas, u8 tab, u8 page, UiTextFn text)
         page = 0;
     }
     ui_title(text, canvas, "SYNTH", tb->name, page, np, tab, ST_NTAB);
-    if (tb->pic == SPIC_VEC && page == ST_VEC_PRESET_PAGE) {
-        /* the launcher draws the preset list */
+    if (tb->pic == SPIC_PRE || (tb->pic == SPIC_VEC && page == ST_VEC_PRESET_PAGE)) {
+        /* the launcher draws the preset lists */
         ui_fnbar(text, canvas, "<>", "OK:LOAD");
         ui_indicators(text, canvas, page, np, tab, ST_NTAB);
         return;

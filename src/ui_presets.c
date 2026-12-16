@@ -11,7 +11,7 @@ static const PresetOv SAW[] = {
     {PI_FLT_CUT, 92}, {PI_FLT_RESO, 16}, {PI_AEG_A, 2}, {PI_AEG_D, 40}, {PI_AEG_S, 85}, {PI_AEG_R, 24}, {PI_PLFO_DEPTH, 0}, {0xFF, 0}
 };
 static const PresetOv BASS[] = {
-    {PI_OCT, 2}, {PI_VA_WAVE, 1}, {PI_VA_SUB, 1}, {PI_MIX_FM, 24}, {PI_MIX_VA, 110},
+    {PI_OCT, 2}, {PI_VA_WAVE, 1}, {PI_VA_SUB, 100}, {PI_MIX_FM, 24}, {PI_MIX_VA, 110},
     {PI_FLT_CUT, 48}, {PI_FLT_RESO, 28}, {PI_FLT_FEGD, 70},
     {PI_AEG_A, 2}, {PI_AEG_D, 22}, {PI_AEG_S, 48}, {PI_AEG_R, 28},
     {PI_FEG_A, 2}, {PI_FEG_D, 28}, {PI_FEG_S, 0}, {PI_FEG_R, 30},

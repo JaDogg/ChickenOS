@@ -18,8 +18,8 @@ extern unsigned fx_audition_installed, fx_audition_why, fx_audition_active, fx_a
 #include "ui_synth_tab.h"
 #include "ui_presets.h"
 #include "preset_file.h"
-#include "scale_table.h"
 #include "shared.h"
+#include "kit_notes.h"
 #include "slice_ui.h"
 #include "wav_kit.h"
 #include "skipback.h"
@@ -68,12 +68,12 @@ typedef void (*text_fn)(void *canvas, const char *text, const Point *pos,
 #define ENC_VALUE 4
 
 /* Fixed tag (no __DATE__: replay and browser patcher bytes must match). */
-#define CHICKEN_BUILD "R31"
+#define CHICKEN_BUILD "R32"
 
-enum { S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG, S_PRESET, S_WAV, S_CORNER, S_SKIP, S_SLICE };
+enum { S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG, S_RES9, S_WAV, S_CORNER, S_SKIP, S_SLICE };
 /* EXTRA menu rows. The last one shows the build tag; with -DDIAGNOSTIC_DEBUG
  * in CFLAGS it is the DIAG screen instead. */
-enum { ROW_SYNTH = 0, ROW_SMF, ROW_KIT, ROW_PRESET, ROW_SKIP, ROW_RESET, ROW_INFO, ROW_LAST, MENU_N };
+enum { ROW_SYNTH = 0, ROW_SMF, ROW_KIT, ROW_SKIP, ROW_INFO, ROW_LAST, MENU_N };
 
 static u32 magic;
 static u32 consumed; /* key bits whose press the launcher swallowed */
@@ -84,6 +84,7 @@ static u8 sub;
 static u8 name_owner; /* 0 synth, 1 smf, 2 stk kit, 3 corner name, 4 engine preset */
 static u8 pr_name[9], pr_ncur;
 static u8 kit_scale, kit_root, kit_oct, kit_row, kit_dirty, kit_chord;
+static u8 kit_src; /* SAMPLE NOTE: pitch class of the picked WAV */
 static u8 ct_row, ct_amt, ct_dst, ct_undo; /* corner tools; ct_undo: corner + 1 */
 static ms_config_t ct_prev;
 static uint32_t ct_seed;
@@ -277,9 +278,7 @@ static void draw_menu(void *canvas)
         {ICON_SYNTH, "SYNTH",       "vector synth",       "render to WAV"},
         {ICON_MIDI,  "EXPORT SMF",  "track + scene",      "to Pool/SMF .mid"},
         {ICON_SYNTH, "STK KIT",     "synth/WAV to scale", "to Pool/Kit .stk"},
-        {ICON_SYNTH, "PRESETS",     "synth presets",      "save/load on card"},
         {ICON_SYNTH, "SKIPBACK",    "keep last 16 s",     "to Pool/Audio .wav"},
-        {ICON_WARN,  "RESET SYNTH", "all synth settings", "back to defaults"},
         {ICON_INFO,  "INFORMATION", "versions + patches", "build info"},
 #ifdef DIAGNOSTIC_DEBUG
         {ICON_INFO,  "DIAG",        "device counters",    "key + pad hits"},
@@ -291,7 +290,7 @@ static void draw_menu(void *canvas)
     u32 i, k;
 
     ui_chrome(canvas, launcher_text, "Chicken OS", "OK:OPEN");
-    for (k = 0; k < 7u; k++) { /* 7 of MENU_N rows fit */
+    for (k = 0; k < (MENU_N < 7u ? MENU_N : 7u); k++) { /* up to 7 rows fit */
         int y = 14 + (int)k * 11;
 
         i = k + (menu_row < 7u ? 0u : menu_row - 6u);
@@ -310,20 +309,18 @@ static void draw_menu(void *canvas)
     if (menu_row == ROW_KIT && ms_render.status[0] == 'K') {
         d2 = ms_render.status;
     }
-    if (menu_row == ROW_RESET && rst_state) {
-        d2 = rst_state == 1u ? "OK AGAIN=RESET" : "RESET DONE";
-    }
     text(canvas, MENU[menu_row].d1, 4, 93, G_DIM);
     text(canvas, d2, 4, 104, G_DIM);
 }
 
-static void preset_enter(void)
+static void reset_synth(void);
+
+static void pr_enter(void)
 {
     pf_names_init();
     pf_scan(PF_VECTOR);
     pf_status[0] = 0;
     pr_confirm = 0;
-    state = S_PRESET;
 }
 
 /* 8-char name for the editor, '_' padded */
@@ -372,24 +369,25 @@ static void preset_foot(void *canvas, int y)
     text(canvas, "A:SAVE C:NAME FN+CLR", 4, y + 10, G_DIM);
 }
 
+/* PRESET tab: row 0 = RESET SYNTH, rows 1.. = the vector preset slots */
 static void draw_preset(void *canvas)
 {
-    u8 top = (u8)(pr_row < 3u ? 0u : (pr_row > PF_SLOTS - 4u ? PF_SLOTS - 7u : pr_row - 3u));
+    u8 top = (u8)(pr_row < 3u ? 0u : (pr_row > PF_SLOTS - 3u ? PF_SLOTS - 6u : pr_row - 3u));
     u8 i;
-    char c[2];
 
-    ui_chrome(canvas, launcher_text, "PRESET VECTOR", "OK:LOAD");
     for (i = 0; i < 7u; i++) {
-        u8 s = (u8)(top + i);
+        u8 r = (u8)(top + i);
 
-        slot_label(s);
-        list_row(canvas, 15 + (int)i * 10, s == pr_row, (pf_used >> s) & 1);
+        if (r == 0u) {
+            line[0] = 0;
+            append(line, rst_state == 1u ? "RESET? OK AGAIN"
+                         : rst_state == 2u ? "RESET DONE" : "RESET SYNTH");
+        } else {
+            slot_label((u32)(r - 1u));
+        }
+        list_row(canvas, 14 + (int)i * 10, r == pr_row, r == 0u || (pf_used >> (r - 1u)) & 1);
     }
-    gfx_dots_h(2, 125, 87, G_GRID);
-    preset_foot(canvas, 91);
-    c[0] = (char)('A' + (ms_vec_edit & 3u)); /* corner V press renames */
-    c[1] = 0;
-    text(canvas, c, 118, 91, G_MID);
+    preset_foot(canvas, 86); /* same rows as the engine list: clear of the page pips */
 }
 
 /* a pending confirm takes the next key: OK = yes, anything else = no.
@@ -409,25 +407,39 @@ static u8 confirm_key(u32 *bit)
     return CONFIRM_NONE;
 }
 
-static void preset_key(u32 bit)
+static void preset_key(u32 bit, u8 rst)
 {
     u8 yes = confirm_key(&bit);
+    u8 slot;
     int used;
 
     if (bit == KEY_UP) {
-        pr_row = (u8)(pr_row == 0u ? PF_SLOTS - 1u : pr_row - 1u);
+        pr_row = (u8)(pr_row == 0u ? PF_SLOTS : pr_row - 1u);
     } else if (bit == KEY_DOWN) {
-        pr_row = (u8)(pr_row + 1u < PF_SLOTS ? pr_row + 1u : 0u);
+        pr_row = (u8)(pr_row < PF_SLOTS ? pr_row + 1u : 0u);
     }
-    used = (pf_used >> pr_row) & 1;
+    if (pr_row == 0u) {
+        if (bit == KEY_OK) {
+            if (rst == 1u) {
+                reset_synth();
+                tab = SPIC_PRE;
+                rst_state = 2;
+            } else {
+                rst_state = 1;
+            }
+        }
+        return;
+    }
+    slot = (u8)(pr_row - 1u);
+    used = (pf_used >> slot) & 1;
     if (yes == CONFIRM_SAVE || (bit == KEY_ENC_A && !used)) {
-        (void)pf_save(PF_VECTOR, pr_row);
+        (void)pf_save(PF_VECTOR, slot);
         pf_scan(PF_VECTOR); /* refresh names; keeps the status */
     } else if (yes == CONFIRM_DELETE) {
-        (void)pf_delete(PF_VECTOR, pr_row);
+        (void)pf_delete(PF_VECTOR, slot);
         pf_scan(PF_VECTOR);
     } else if (bit == KEY_OK) {
-        (void)pf_load(PF_VECTOR, pr_row);
+        (void)pf_load(PF_VECTOR, slot);
     } else if (bit == KEY_ENC_A) {
         pr_confirm = CONFIRM_SAVE;
     } else if (bit == KEY_DELETE) {
@@ -438,8 +450,6 @@ static void preset_key(u32 bit)
         }
     } else if (bit == KEY_ENC_C) {
         edit_name(3, pf_corner_name[ms_vec_edit & 3u]); /* saved with the preset */
-    } else if (bit == KEY_CLR) {
-        state = S_MENU;
     }
 }
 
@@ -1046,6 +1056,8 @@ int c_draw(void *self, void *canvas)
         ui_synth_draw(canvas, tab, sub, launcher_text);
         if (on_engine_presets()) {
             draw_engine_presets(canvas);
+        } else if (tab == SPIC_PRE) {
+            draw_preset(canvas);
         }
     } else if (state == S_SMF) {
         draw_smf(canvas);
@@ -1061,8 +1073,6 @@ int c_draw(void *self, void *canvas)
         draw_kit(canvas);
     } else if (state == S_KITCFG) {
         draw_kitcfg(canvas);
-    } else if (state == S_PRESET) {
-        draw_preset(canvas);
     } else if (state == S_WAV) {
         draw_wav(canvas);
     } else if (state == S_SLICE) {
@@ -1091,7 +1101,8 @@ static const char *const KIT_SC_NAME[37] = {
     "ARABIC","SPANISH","GYPSY","MINOR GYPSY","EGYPTIAN","HAWAIIAN","PELOG",
     "HIRAJOSHI","IN-SEN","IWATO","KUMOI","MIYAKO","RYUKYU","CHINESE",
     "WHOLE TONE","WHOLE HALF","5TH INTERVAL"};
-static const char KIT_ROOT[12][3] = {"C","CS","D","DS","E","F","FS","G","GS","A","AS","B"};
+static const char KIT_ROOT[12][3] = {"C","CS","D","DS","E","F","FS","G","GS","A","AS","B"}; /* file-name safe */
+static const char KIT_ROOT_SHOW[12][3] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
 
 /* name = scale(1: 0-9,A-Z,_ = index) + root(1-2) + oct(1) + hash letters */
 static void kit_name_auto(void)
@@ -1141,6 +1152,7 @@ static void kitcfg_enter(void)
         kit_oct--;
     }
     kit_row = 0;
+    kit_src = 0;
     kit_dirty = 0;
     kit_slice = 0;
     kit_chord = 0;
@@ -1166,46 +1178,64 @@ static void pads_turn(int d)
 static void draw_kitcfg(void *canvas)
 {
     u32 i;
+    u32 rows = ms_wav.on ? 9u : 8u;
 
     ui_chrome(canvas, launcher_text, "STK KIT", "OK:NEXT");
-    for (i = 0; i < 8u; i++) {
-        int y = 12 + (int)i * 10;
+    for (i = 0; i < rows; i++) {
+        int y = 13 + (int)i * 10;
+        int sel = i == kit_row;
+        const char *label = "";
 
-        if (i == kit_row) {
-            gfx_fill(2, y + 2, 124, 10, G_INV_BG);
+        if (sel) {
+            gfx_fill(2, y, 124, 10, G_INV_BG);
         }
         line[0] = 0;
         if (i == 0u) {
-            append(line, "SCALE ");
+            label = "SCALE";
             append(line, KIT_SC_NAME[kit_scale]);
         } else if (i == 1u) {
-            append(line, "ROOT ");
-            append(line, KIT_ROOT[kit_root]);
+            label = "ROOT";
+            append(line, KIT_ROOT_SHOW[kit_root]);
         } else if (i == 2u) {
-            append(line, "START OCT ");
+            label = "OCTAVE";
             dec(line, kit_oct);
         } else if (i == 3u) {
+            label = "FILE";
             append(line, (const char *)ms_render.name_base);
             append(line, ".stk");
-        } else if (i == 4u) {
-            append(line, "BUILD KIT");
-        } else if (i == 7u) {
-            append(line, ms_kit_choke ? "CHOKE: ON (MONO)" : "CHOKE: OFF");
+        } else if (i == 4u) { /* the action row is a button, not a setting */
+            if (!sel) {
+                gfx_rect(2, y, 124, 10, G_FRAME);
+            }
+            text(canvas, "BUILD KIT", 37, y, sel ? G_INV_FG : G_HI);
+            continue;
+        } else if (i == 5u) {
+            label = ms_wav.on ? "WAV" : "FROM";
+            if (ms_wav.on) {
+                append_n(line, wk_picked(), 12u);
+            } else {
+                append(line, "SYNTH");
+            }
         } else if (i == 6u) {
-            append(line, ms_wav.on && kit_slice ? "PADS: SLICE"
-                                  : kit_chord ? "PADS: CHORDS"
-                                  : ms_wav.on ? "PADS: PITCH" : "PADS: NOTES");
-        } else if (!ms_wav.on) {
-            append(line, "FROM: SYNTH");
+            label = "PADS";
+            append(line, ms_wav.on && kit_slice ? "SLICE"
+                                  : kit_chord ? "CHORDS"
+                                  : ms_wav.on ? "PITCH" : "NOTES");
+        } else if (i == 7u) {
+            label = "CHOKE";
+            append(line, ms_kit_choke ? "ON (MONO)" : "OFF");
         } else {
-            append(line, "WAV ");
-            append_n(line, wk_picked(), 16u);
+            label = "SAMPLE";
+            append(line, KIT_ROOT_SHOW[kit_src]);
         }
-        text(canvas, line, 6, y + 2, i == kit_row ? G_INV_FG : G_HI);
+        text(canvas, label, 6, y, sel ? G_INV_FG : G_DIM);
+        text(canvas, line, 50, y, sel ? G_INV_FG : G_HI);
     }
     text(canvas, kit_row == 5u ? "OK:PICK WAV L/R:SYNTH"
+                 : kit_row == 8u ? "NOTE OF THE WAV"
                  : ms_wav.on ? (kit_slice ? "BUILD: PICK SLICES"
-                              : kit_chord ? "WAV = CHORD ROOT" : "WAV = PAD 1 PITCH") : "L/R:SET  OK:NEXT", 4, 96, G_DIM);
+                              : kit_chord ? "WAV = CHORD ROOT" : "WAV = PAD 1 PITCH")
+                 : "L/R:CHANGE", 4, 105, G_DIM);
 }
 
 static void draw_wav(void *canvas)
@@ -1260,10 +1290,12 @@ static void wav_key(u32 bit)
 
 static void kitcfg_key(u32 bit)
 {
+    u8 last = ms_wav.on ? 8u : 7u;
+
     if (bit == KEY_UP) {
-        kit_row = (u8)(kit_row == 0u ? 7u : kit_row - 1u);
+        kit_row = (u8)(kit_row == 0u ? last : kit_row - 1u);
     } else if (bit == KEY_DOWN) {
-        kit_row = (u8)(kit_row == 7u ? 0u : kit_row + 1u);
+        kit_row = (u8)(kit_row >= last ? 0u : kit_row + 1u);
     } else if (bit == KEY_LEFT || bit == KEY_RIGHT) {
         int d = bit == KEY_RIGHT ? 1 : -1;
 
@@ -1279,6 +1311,8 @@ static void kitcfg_key(u32 bit)
             pads_turn(d);
         } else if (kit_row == 7u) {
             ms_kit_choke ^= 1u;
+        } else if (kit_row == 8u) {
+            kit_src = (u8)((kit_src + 12 + d) % 12);
         }
         if ((kit_row < 3u || kit_row == 5u || kit_row == 6u) && !kit_dirty) {
             kit_name_auto();
@@ -1305,7 +1339,7 @@ static void kitcfg_key(u32 bit)
             }
         } else if (kit_row == 7u) {
             ms_kit_choke ^= 1u;
-        } else {
+        } else if (kit_row < 8u) {
             kit_row++;
         }
     } else if (bit == KEY_CLR) {
@@ -1335,14 +1369,15 @@ static void slice_key(u32 bit)
 static void start_kit(void)
 {
     u8 notes[45];
-    u32 p, k;
-    const scale_def_t *d = &SCALE_TABLE[kit_scale];
+    u8 iv[12];
+    u32 p, k, len;
     u32 root = (u32)kit_root + 12u * ((u32)kit_oct + 1u);
 
+    len = kit_intervals(STOCK_SCALES[kit_scale], iv);
     for (k = 0; k < 3u; k++) {
         for (p = 0; p < 15u; p++) {
             u32 deg = p + 2u * k; /* triad: every other scale step */
-            u32 n = root + d->iv[deg % d->len] + 12u * (deg / d->len);
+            u32 n = root + iv[deg % len] + 12u * (deg / len);
 
             notes[k * 15u + p] = (u8)(n > 127u ? 127u : n);
         }
@@ -1352,6 +1387,10 @@ static void start_kit(void)
             notes[p] = (u8)(60u + p);
         }
     }
+    ms_kit_shift = 0;
+    if (ms_wav.on && !ms_wav.slices) {
+        ms_kit_shift = kit_sample_shift(kit_root, kit_src);
+    }
     name_owner = 0; /* stale SMF owner made the ask popup drive the SMF flow */
     ms_kit_begin(notes, kit_chord && !(ms_wav.on && ms_wav.slices) ? 3u : 1u);
     state = ms_render.state == MS_R_OVERWRITE_ASK ? S_ASK : S_KIT;
@@ -1359,9 +1398,6 @@ static void start_kit(void)
 
 static void menu_key(u32 bit)
 {
-    u8 rst = rst_state;
-
-    rst_state = 0; /* any other key cancels the reset confirm */
     if (bit == KEY_UP) {
         menu_row = (u8)(menu_row == 0u ? MENU_N - 1u : menu_row - 1u);
     } else if (bit == KEY_DOWN) {
@@ -1374,6 +1410,8 @@ static void menu_key(u32 bit)
             ms_audition_clear();
             if (on_engine_presets()) {
                 ep_enter();
+            } else if (tab == SPIC_PRE) {
+                pr_enter();
             }
         } else if (menu_row == ROW_SMF) {
             smf_init();
@@ -1381,21 +1419,12 @@ static void menu_key(u32 bit)
             state = S_SMF;
         } else if (menu_row == ROW_KIT) {
             kitcfg_enter();
-        } else if (menu_row == ROW_PRESET) {
-            preset_enter();
         } else if (menu_row == ROW_SKIP) {
             state = S_SKIP;
 #ifdef DIAGNOSTIC_DEBUG
         } else if (menu_row == ROW_LAST) {
             state = S_DIAG;
 #endif
-        } else if (menu_row != ROW_RESET) {
-            /* the build tag: nothing to open */
-        } else if (rst == 1u) {
-            reset_synth();
-            rst_state = 2;
-        } else {
-            rst_state = 1;
         }
     }
 }
@@ -1556,7 +1585,18 @@ static void draw_corner(void *canvas)
 static void synth_key(u32 bit)
 {
     u8 np = ui_synth_npage(tab);
+    u8 rst = rst_state;
 
+    rst_state = 0; /* any other key cancels the reset confirm */
+    if (tab == SPIC_PRE && bit != KEY_LEFT && bit != KEY_RIGHT
+        && (bit != KEY_CLR || pr_confirm || rst)) {
+        if (bit == KEY_CLR) {
+            pr_confirm = 0; /* CLR cancels a pending confirm and stays */
+        } else {
+            preset_key(bit, rst);
+        }
+        return;
+    }
     if (on_engine_presets() && bit != KEY_LEFT && bit != KEY_RIGHT
         && bit != KEY_EDIT && (bit != KEY_CLR || pr_confirm)) {
         ep_key(bit);
@@ -1590,6 +1630,9 @@ static void synth_key(u32 bit)
     if (on_engine_presets() && (bit == KEY_UP || bit == KEY_DOWN)) {
         ep_row = (u8)(bit == KEY_UP ? EP_ROWS - 1u : 0u); /* arrived on the list */
         ep_enter();
+    }
+    if (tab == SPIC_PRE && sub == 0u && (bit == KEY_LEFT || bit == KEY_RIGHT)) {
+        pr_enter(); /* arrived on the PRESET tab */
     }
 }
 
@@ -1629,7 +1672,7 @@ static void name_key(u32 bit)
                     pf_corner_name[ms_vec_edit & 3u][i] = pr_name[i];
                 }
             }
-            state = S_PRESET;
+            state = S_SYNTH;
         }
     } else if (name_owner == 5u) {
         if (bit == KEY_OK || bit == KEY_CANCEL) {
@@ -1754,11 +1797,6 @@ int c_key(void *self, void *ev)
         bit = KEY_DELETE;
     }
     if (state == S_MENU) {
-        if (bit == KEY_CLR && rst_state == 1u) {
-            rst_state = 0; /* cancel the reset confirm, stay in EXTRA */
-            consumed |= lo;
-            return 0;
-        }
         if (bit == KEY_CLR) {
             if (ms_render.kit && ms_render.state == MS_R_RENDERING) {
                 ms_render_abort(); /* CLR stops a running kit build first */
@@ -1825,10 +1863,6 @@ int c_key(void *self, void *ev)
         skip_key(bit);
         return 0;
     }
-    if (state == S_PRESET) {
-        preset_key(bit);
-        return 0;
-    }
     if (state == S_NAME) {
         name_key(bit);
         return 0;
@@ -1845,8 +1879,6 @@ static void value_turn(int delta)
 
     if (state == S_MENU) {
         menu_key(next);
-    } else if (state == S_PRESET) {
-        preset_key(next);
     } else if (state == S_WAV) {
         wk_move(delta > 0 ? 1 : -1);
     } else if (state == S_SMF) {
@@ -1862,6 +1894,8 @@ static void value_turn(int delta)
     } else if (state == S_SYNTH) {
         if (on_engine_presets()) {
             ep_key(next); /* past either end leaves the page, like the arrows */
+        } else if (tab == SPIC_PRE) {
+            preset_key(next, 0);
         } else {
             /* corner page: V turns the selected corner, not the last knob touched */
             u8 enc = tab == SPIC_VEC && sub == 0u ? ms_vec_edit : ui_synth_focus();

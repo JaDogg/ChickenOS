@@ -97,8 +97,8 @@ typedef struct {
     u8 va_level;   /* 0-127 */
     /* VA page 2 */
     u8 va_pulsew;  /* 0-127: pulse width 5-95% */
-    u8 va_sync;    /* 0/1: hard sync to the FM carrier */
-    u8 va_sub;     /* 0-2: sub sine off / follows VA / follows FM */
+    u8 va_sync;    /* 0-127: blend to hard sync with the FM carrier */
+    u8 va_sub;     /* 0-127: sub sine level, one octave down */
     u8 va_glide;   /* 0-127: portamento, ms */
     /* FM page 1 */
     u8 fm_ratio;   /* 0-2: carrier:modulator 1/2/3 */
@@ -114,7 +114,7 @@ typedef struct {
     u8 nz_type;    /* 0-1: white / dark (extra LP) */
     u8 nz_level;   /* 0-127 */
     u8 nz_lpcut;   /* 0-127: noise LP cutoff */
-    u8 nz_tone;    /* 0-127: noise tone (HP pre-filter) */
+    u8 nz_tone;    /* 0-127: 64 flat, above high-pass, below low-pass */
     /* MIX page 1 */
     u8 mix_va;     /* 0-127 */
     u8 mix_fm;     /* 0-127 */
@@ -202,6 +202,8 @@ typedef struct {
     float bq_cut, bq_q, bq_rate; /* what bq_c was designed for */
     u32 bq_type;
     enaga_one_pole nz_lp;
+    enaga_one_pole nz_tone_lp;
+    enaga_oscillator sync_osc;
     /* envelopes */
     enaga_envelope aeg, feg, meg;
     enaga_envelope_shape aeg_s, feg_s, meg_s;
@@ -326,6 +328,7 @@ void ms_render_abort(void);
 /* STK kit: render the synth at notes[0..14] (nv 3: triads, 3rds at [15..29],
  * 5ths at [30..44]) into SmplTrek/Pool/Kit/<name>.stk
  * (name from the filename pane). Same states/overwrite popup as the WAV render. */
+extern int ms_kit_shift;
 void ms_kit_begin(const u8 *notes, u32 nv);
 /* The overwrite popup's answers, called by the launcher's key hook. */
 void ms_overwrite_confirm(void); /* user pressed OK: unlink + write */

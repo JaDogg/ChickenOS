@@ -181,6 +181,29 @@ static void env_shape_from_knobs(enaga_envelope_shape *s, u8 a, u8 d, u8 sus, u8
     s->release = env_coefficient(knob_ms(r, 4000.0f) * 0.1f);
 }
 
+/* AMP DEP: bends the amp envelope. 64 = as is, 0 = squared (snappier),
+ * 127 = rounded (fuller). The end points 0 and 1 never move. */
+static void env_curve(float *buf, u32 m, u8 depth)
+{
+    float bend = (float)((int)depth - 64) * (1.0f / 64.0f);
+    u32 i;
+
+    if (depth == 64u) {
+        return;
+    }
+    for (i = 0; i < m; i++) {
+        buf[i] += bend * buf[i] * (1.0f - buf[i]);
+    }
+}
+
+/* FILTER C2 (CDEC): cutoff above centre lengthens the amp decay, below shortens it. */
+static u8 amp_decay_knob(const ms_config_t *c)
+{
+    int d = (int)c->aeg_d + ((int)c->flt_c2d * ((int)c->flt_cut - 64)) / 64;
+
+    return (u8)(d < 0 ? 0 : d > 127 ? 127 : d);
+}
+
 /* Cutoff knob 0-127 -> Hz, log 20 Hz-18 kHz. */
 static float cutoff_hz(u8 k)
 {
@@ -454,6 +477,10 @@ static float fm_oct_ratio(u8 v)
     return r[v < 5u ? v : 0u];
 }
 
+#ifndef MS_NOISE_SEED /* host unit tests give a constant: these are stock RAM words */
+#define MS_NOISE_SEED (*(volatile u32 *)0xC16F3EE4u ^ *(volatile u32 *)0xC1500CF4u)
+#endif
+
 static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
 {
     u32 i;
@@ -481,12 +508,14 @@ static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
     v->fm_prev = 0.0f;
     v->sync_carry = 0.0f;
     v->sub_phase = 0;
+    v->sync_osc.phase = 0;
+    v->nz_tone_lp.y = 0.0f;
     v->svf1.s1 = 0.0f; v->svf1.s2 = 0.0f;
     v->svf2.s1 = 0.0f; v->svf2.s2 = 0.0f;
     v->bq.x1 = 0.0f; v->bq.x2 = 0.0f; v->bq.y1 = 0.0f; v->bq.y2 = 0.0f;
     v->nz_lp.y = 0.0f;
     v->dc.x1 = 0.0f; v->dc.y1 = 0.0f;
-    env_shape_from_knobs(&v->aeg_s, c->aeg_a, c->aeg_d, c->aeg_s, c->aeg_r);
+    env_shape_from_knobs(&v->aeg_s, c->aeg_a, amp_decay_knob(c), c->aeg_s, c->aeg_r);
     env_shape_from_knobs(&v->feg_s, c->feg_a, c->feg_d, c->feg_s, c->feg_r);
     env_shape_from_knobs(&v->meg_s, c->meg_a, c->meg_d, c->meg_s, c->meg_r);
     v->aeg.stage = ENAGA_ENV_ATTACK; v->aeg.level = 0.0f;
@@ -496,8 +525,7 @@ static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
     v->lfo_hold[0] = 0.0f; v->lfo_hold[1] = 0.0f; v->lfo_hold[2] = 0.0f;
     enaga_compressor_init(&v->comp, ms_rate_f);
     /* Noise seed: clock ticks ^ tempo word ^ note (the V1 seed recipe). */
-    v->noise_state = *(volatile u32 *)0xC16F3EE4u
-                   ^ *(volatile u32 *)0xC1500CF4u ^ (u32)v->note;
+    v->noise_state = MS_NOISE_SEED ^ (u32)v->note;
     if (v->noise_state == 0u) {
         v->noise_state = 0x12345678u;
     }
@@ -1025,14 +1053,19 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         va_width = 0.05f + knob01(c->va_pulsew) * 0.9f;
         enaga_clear(sub_va, (int)m);
         if (combine != MS_COMBINE_WARP) {
-            if (combine == MS_COMBINE_SYNC || c->va_sync) {
-                enaga_oscillator_sync_add(&v->va_osc[0], &v->sync_carry,
+            /* SYNC 0-127 blends the free stack into the synced oscillator. */
+            float synced = combine == MS_COMBINE_SYNC ? 1.0f : knob01(c->va_sync);
+
+            if (synced > 0.0f) {
+                enaga_oscillator_sync_add(&v->sync_osc, &v->sync_carry,
                                           &v->fm_car, v->dt_mod,
                                           enaga_reciprocal(v->dt_mod),
                                           sub_va, (int)m, (int)c->va_wave,
-                                          va_dt, va_inv_dt, va_level, va_width);
-            } else {
-                float stack_level = va_level
+                                          va_dt, va_inv_dt, va_level * synced,
+                                          va_width);
+            }
+            if (synced < 1.0f) {
+                float stack_level = va_level * (1.0f - synced)
                                   * enaga_reciprocal((float)stack_count);
 
                 for (i = 0; i < stack_count; i++) {
@@ -1056,7 +1089,8 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             float mod_lvl = knob01(c->fm_modlvl);
             float fdbk = knob01(c->fm_fdbk) * 0.9f;
             u32 dp_m = v->dp_mod;
-            u32 dp_c = v->dp_fm;
+            u32 dp_c = c->fm_detune == 64u ? v->dp_fm
+                     : phase_inc(v->dt_fm * enaga_semitones(detune_semi(c->fm_detune)));
             /* Carrier deviation in turns per unit of modulator. */
             float fm_dev = fm_index * v->dt_fm;
 
@@ -1091,6 +1125,19 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                 enaga_one_pole_process(&v->nz_lp, a * 0.5f, sub_nz, sub_nz, (int)m);
             }
         }
+        /* TONE: 64 = flat, above = high-pass, below = low-pass. */
+        if (c->nz_tone != 64u) {
+            u32 high = c->nz_tone > 64u;
+            u32 t = high ? ((u32)c->nz_tone - 64u) * 2u : (u32)c->nz_tone * 2u;
+            float a = enaga_one_pole_coefficient(cutoff_hz((u8)(t > 127u ? 127u : t)),
+                                                 ms_rate_f);
+
+            for (i = 0; i < m; i++) {
+                float low = enaga_one_pole_step(&v->nz_tone_lp, sub_nz[i], a);
+
+                sub_nz[i] = high ? sub_nz[i] - low : low;
+            }
+        }
         /* --- VA for WARP (after the FM loop: the FM output scales the
          * VA phase increment, so the VA renders one sample at a time) --- */
         if (combine == MS_COMBINE_WARP) {
@@ -1104,7 +1151,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             float lfm = knob01(c->mix_fm);
             float lnz = knob01(c->mix_nz);
             float camt = knob01(c->mix_camt);
-            float meg = meg_level * knob01(c->meg_depth);
+            float meg = meg_level * ((float)((int)c->meg_depth - 64) * (1.0f / 63.0f));
             float amt = camt + meg; /* MEG drives the combine amount */
             if (amt < 0.0f) {
                 amt = 0.0f;
@@ -1168,12 +1215,13 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         }
         /* --- FILTER: cutoff per sub-block from base + FEG + FLFO + key-track --- */
         {
-            float fegd_semi = ((float)c->flt_fegd - 64.0f) * 0.75f;
+            /* FILTER ENV plus FENV DEP, both centred on 64 */
+            float fegd_semi = ((float)c->flt_fegd + (float)c->feg_depth - 128.0f) * 0.75f;
             float feg_contrib;
             float flfo_semi = flfo_v * knob01(c->flt_lfod) * 48.0f;
             float key_semi = (float)((int)v->note - 60) * knob01(c->flt_keytrk);
             float total_semi;
-            if (c->flt_fegd < 64u) {
+            if (fegd_semi < 0.0f) {
                 feg_contrib = feg_level * feg_level * fegd_semi; /* exponential */
             } else {
                 feg_contrib = feg_level * fegd_semi;
@@ -1259,7 +1307,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         /* --- SUB sine (post-filter, follows the note one octave down) --- */
         if (c->va_sub != 0u) {
             float sub_freq = note_freq(v->note) * 0.5f;
-            float sub_level = knob01(c->va_level) * 0.8f;
+            float sub_level = knob01(c->va_sub) * 0.8f;
             u32 sub_dp = (u32)(i32)(sub_freq * ms_inv_rate * 4294967296.0f);
             for (i = 0; i < m; i++) {
                 v->sub_phase += sub_dp;
@@ -1270,6 +1318,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         /* --- AEG (rendered here, at the end: sub_va is free now that the
          * VA render has consumed it) + master + velocity --- */
         render_env_split(&v->aeg, &v->aeg_s, sub_va, m, rel_at);
+        env_curve(sub_va, m, c->aeg_depth);
         {
             float depth = knob01(c->alfo_depth);
             float gain = 1.0f + alfo_v * depth;
@@ -1613,6 +1662,8 @@ static u32 finish_render_file(void)
     return r != 0u ? r : c;
 }
 
+int ms_kit_shift; /* WAV kits: semitones from the sample's note to ROOT */
+
 /* --- STK kit job: 15 pads, each the synth voice at kit_notes[p] --- */
 
 /* --- WAV source: pad p = the file repitched by (note[p] - note[0]) semitones --- */
@@ -1634,7 +1685,7 @@ static float wav_semis(u32 p)
     if (ms_wav.on && ms_wav.slices) {
         return 0.0f; /* slices are never repitched */
     }
-    return (float)((int)ms_render.kit_notes[p] - (int)ms_render.kit_notes[0]);
+    return (float)((int)ms_render.kit_notes[p] - (int)ms_render.kit_notes[0] + ms_kit_shift);
 }
 
 static u32 kit_channels(void)
@@ -1674,7 +1725,7 @@ static void wav_start_pad(u32 p)
     float inv = st == 0.0f ? 1.0f : enaga_semitones(-st);
     u32 v;
     for (v = 0; v < kit_nv; v++) {
-        float up = v ? (float)((int)kit_up[(v - 1u) * 15u + p] - (int)ms_render.kit_notes[0]) : st;
+        float up = v ? (float)((int)kit_up[(v - 1u) * 15u + p] - (int)ms_render.kit_notes[0] + ms_kit_shift) : st;
         float ratio = up == 0.0f ? 1.0f : enaga_semitones(up);
         wav_step[v] = (u32)(ratio * 65536.0f + 0.5f);
         wav_pos[v] = 0;

@@ -3,14 +3,14 @@
 #include "ui_fmt.h"
 
 #define ST_NP 0xFFu
-#define ST_NTAB 11u
+#define ST_NTAB 12u
 #define ST_NPARAM 81u
 #define ST_VEC_PRESET_PAGE 4u /* VECTOR tab: engine presets list */
 
 /* tab picture ids (distinct from legacy PIC_*) */
 enum {
     SPIC_VEC, SPIC_OSC, SPIC_FM, SPIC_NOISE, SPIC_MIX, SPIC_FILTER,
-    SPIC_ENV_A, SPIC_ENV_F, SPIC_ENV_M, SPIC_LFO, SPIC_OUT
+    SPIC_ENV_A, SPIC_ENV_F, SPIC_ENV_M, SPIC_LFO, SPIC_OUT, SPIC_PRE
 };
 
 typedef struct {

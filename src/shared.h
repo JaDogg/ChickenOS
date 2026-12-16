@@ -6,6 +6,8 @@
 #define CHICKEN_SHARED_H
 
 #define SCALE_ADDR      0xC13CF69Cu
+/* Stock scale intervals: 37 rows (stock list order) of 12 on/off bytes from the root. */
+#define STOCK_SCALES    ((const unsigned char (*)[12])0xC16BC9B0u)
 #define KEY_ADDR        0xC13CF6A0u
 #define STOCK_OCT_ADDR  0xC13CF6A4u
 
