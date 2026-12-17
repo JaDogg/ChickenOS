@@ -7,6 +7,20 @@
 #include "ui_synth_tab.h"
 #include "preset_file.h"
 
+/* The filter LFO's rate and depth show on two pages but are one value. */
+static u8 shared_param(u8 pi)
+{
+    if (pi == PI_FLT_LFORATE) return PI_FLFO_RATE;
+    if (pi == PI_FLFO_DEPTH) return PI_FLT_LFOD;
+    return pi;
+}
+
+/* LFO DEST is a label: each page has a fixed target. */
+static u8 is_dest(u8 pi)
+{
+    return pi == PI_PLFO_DEST || pi == PI_ALFO_DEST || pi == PI_FLFO_DEST;
+}
+
 static const char *slot_lbl[8];
 
 void ui_synth_init(void)
@@ -176,9 +190,10 @@ void ui_synth_draw(void *canvas, u8 tab, u8 page, UiTextFn text)
         if (pi == ST_NP) {
             continue;
         }
-        v = MS_PARAM(&ms_cfg, pi);
+        /* On the LFO tab the page number is the target: PIT, AMP, CUT. */
+        v = is_dest(pi) ? page : MS_PARAM(&ms_cfg, shared_param(pi));
         synth_val_text(val, pi, v);
-        ui_knob_col(text, canvas, (int)i, PLAB[pi], val, v,
+        ui_knob_col(text, canvas, (int)i, PLAB[pi], val, is_dest(pi) ? 0xFFu : v,
                     PMETA[pi].kind == K_SIGNED || PMETA[pi].kind == K_CENTS,
                     i == focus_enc);
     }
@@ -199,9 +214,10 @@ void ui_synth_knob(u8 tab, u8 page, u8 enc, int delta)
     }
     focus_enc = enc;
     pi = STABS[tab].pi[page][enc];
-    if (pi == ST_NP) {
+    if (pi == ST_NP || is_dest(pi)) {
         return;
     }
+    pi = shared_param(pi);
     hi = (int)ui_synth_pmax(pi);
     d = delta > 0 ? 1 : -1;
     if (PMETA[pi].kind != K_ENUM && PMETA[pi].kind != K_ONOFF) {

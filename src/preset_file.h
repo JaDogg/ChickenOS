@@ -6,20 +6,22 @@
 /* Synth presets on the card, two kinds x 16 slots:
  *   ENGINE  SmplTrek/Preset/ENG_NN.PRS  the edit-buffer voice (params 0..63),
  *           no vector params, plus an 8-char name.
- *   VECTOR  SmplTrek/Preset/VEC_NN.PRS  4 corner voices + vector settings
- *           (params 65..78: DNA slot map, X/Y, seed, render, X/Y LFOs) + 4 corner names.
+ *   VECTOR  SmplTrek/Preset/VEC_NN.PRS  a preset name, 4 corner voices + vector
+ *           settings (params 65..78: DNA slot map, X/Y, seed, render, X/Y LFOs) and
+ *           the 4 corner names as shown (custom name, else the slot label).
  * Param order is MS_PARAM order; counts are stored so the config can grow.
  * ENGINE: "CHKE" ver cnt name[8] params[cnt]
- * VECTOR: "CHKV" ver cnt edit vcnt names[4][8] vparams[vcnt] corners[4][cnt] */
+ * VECTOR: "CHKV" ver cnt edit vcnt preset[8] names[4][8] vparams[vcnt] corners[4][cnt] */
 #define PF_SLOTS 16u
 #define PF_VERSION 1u
+#define PF_VEC_VERSION 2u
 #define PF_NAME 8u
 #define PF_ENG_PARAMS 65u                          /* params 0..64 = voice (incl. OCT) */
 #define PF_VEC_PARAMS (MS_PARAM_COUNT - PF_ENG_PARAMS)
 #define PF_ENG_HDR 6u
 #define PF_ENG_MAX (PF_ENG_HDR + PF_NAME + PF_ENG_PARAMS)
 #define PF_VEC_HDR 8u
-#define PF_VEC_MAX (PF_VEC_HDR + 4u * PF_NAME + PF_VEC_PARAMS + 4u * PF_ENG_PARAMS)
+#define PF_VEC_MAX (PF_VEC_HDR + 5u * PF_NAME + PF_VEC_PARAMS + 4u * PF_ENG_PARAMS)
 
 enum { PF_ENGINE = 0, PF_VECTOR = 1 };
 enum { PF_OK = 0, PF_ERR_OPEN, PF_ERR_IO, PF_ERR_FORMAT, PF_ERR_EMPTY };
@@ -29,6 +31,7 @@ extern char pf_slot_name[PF_SLOTS][9];   /* name read from each used slot (set b
 extern char pf_status[24];
 extern u8 pf_corner_name[4][9];          /* live corner names, '_' = blank */
 
+extern u8 pf_preset_name[9];             /* vector preset name written by encode */
 void pf_names_init(void);                /* default "CORNER_A".."CORNER_D" (once) */
 void pf_scan(u8 kind);
 int pf_save(u8 kind, u8 slot);           /* ENGINE: the edit corner; VECTOR: all four */

@@ -33,7 +33,11 @@ static inline float enaga_bits_float(uint32_t u) {
 }
 
 /* 1 / x for 1e-37 < |x| < 1e37, relative error under 2e-7: three Newton steps from a guess made of the bits. */
-static inline float enaga_reciprocal(float x) {
+/* One copy for the whole payload: -Os leaves these out of line, so "static"
+ * put a copy in every object that used them. The linker drops the extras. */
+#define ENAGA_SHARED __attribute__((weak, noinline))
+
+ENAGA_SHARED float enaga_reciprocal(float x) {
     float r = enaga_bits_float(0x7EF311C3u - enaga_float_bits(x));
     r = r * (2.0f - x * r);
     r = r * (2.0f - x * r);
@@ -41,7 +45,7 @@ static inline float enaga_reciprocal(float x) {
 }
 
 /* 2^x, relative error under 3e-7 for -126 <= x <= 126 (clamped to that range). */
-static inline float enaga_exp2(float x) {
+ENAGA_SHARED float enaga_exp2(float x) {
     x = enaga_clamp(x, -126.0f, 126.0f);
     int i = enaga_floor_int(x);
     float f = x - (float)i;
@@ -104,7 +108,7 @@ static inline float enaga_sqrt(float x) {
 }
 
 /* sin(2 pi t) for any t (in turns), absolute error under 4e-6. */
-static inline float enaga_sin_turns(float t) {
+ENAGA_SHARED float enaga_sin_turns(float t) {
     t -= (float)enaga_floor_int(t + 0.5f);                          /* [-0.5, 0.5) */
     t = t > 0.25f ? 0.5f - t : t < -0.25f ? -0.5f - t : t;          /* [-0.25, 0.25]: odd, symmetric about 1/4 */
     float t2 = t * t;

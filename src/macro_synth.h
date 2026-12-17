@@ -99,7 +99,7 @@ typedef struct {
     u8 va_pulsew;  /* 0-127: pulse width 5-95% */
     u8 va_sync;    /* 0-127: blend to hard sync with the FM carrier */
     u8 va_sub;     /* 0-127: sub sine level, one octave down */
-    u8 va_glide;   /* 0-127: portamento, ms */
+    u8 va_drop;    /* 0-127: pitch drop at note start, 0 = off */
     /* FM page 1 */
     u8 fm_ratio;   /* 0-2: carrier:modulator 1/2/3 */
     u8 fm_index;   /* 0-127: 0-8 */
@@ -218,8 +218,7 @@ typedef struct {
     u8 note;            /* sounding MIDI note */
     u8 vel;             /* velocity 0-127 */
     u8 gate;            /* 1 = held, 0 = released */
-    float glide_from;   /* glide start pitch (semitones) */
-    float glide_pos;    /* glide position 0-1 */
+    float drop;         /* pitch drop left, 1 at note start, 0 = done */
     float dt_va, inv_dt_va, dt_fm, dt_mod;
     u32 dp_va, dp_fm, dp_mod;
 } ms_voice_t;
@@ -353,5 +352,8 @@ extern ms_render_t ms_render;   /* the render job */
 extern ms_ring_t ms_ring;       /* the audition ring */
 void ms_audition_clear(void);   /* silence: empty the ring and its samples */
 extern ms_config_t ms_slots[MS_CONFIG_SLOTS]; /* saved configs */
+
+/* 0 when all nbytes were written to the open firmware file. */
+u32 ms_file_write(void *fil, const void *buf, u32 nbytes);
 
 #endif

@@ -9,7 +9,9 @@ extern unsigned char bn_clip; /* 1: cursor track only, 0: whole scene */
 unsigned bn_state(void);
 unsigned bn_scene(void);
 unsigned bn_track(void);
-unsigned bn_frames(void);  /* one scene length at the project tempo */
+extern unsigned char bn_len_clip; /* CLIP mode: 1 = one pass of the clip, 0 = scene length */
+extern unsigned char bn_tails;    /* 1: play two rounds and keep the second */
+unsigned bn_frames(void);  /* length of the file at the project tempo */
 #define BN_MAX_SECS 600u
 unsigned bn_percent(void);
 const char *bn_status(void);

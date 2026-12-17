@@ -70,7 +70,7 @@ typedef void (*text_fn)(void *canvas, const char *text, const Point *pos,
 #define ENC_VALUE 4
 
 /* Fixed tag (no __DATE__: replay and browser patcher bytes must match). */
-#define CHICKEN_BUILD "R33"
+#define CHICKEN_BUILD "R34"
 
 enum { S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG, S_RES9, S_WAV, S_CORNER, S_SKIP, S_SLICE, S_BOUNCE };
 /* EXTRA menu rows. The last one shows the build tag; with -DDIAGNOSTIC_DEBUG
@@ -456,7 +456,11 @@ static void preset_key(u32 bit, u8 rst)
             pr_confirm = CONFIRM_DELETE;
         }
     } else if (bit == KEY_ENC_C) {
-        edit_name(3, pf_corner_name[ms_vec_edit & 3u]); /* saved with the preset */
+        if (!used) {
+            pf_set_status("EMPTY");
+        } else {
+            edit_name(7, (const u8 *)pf_slot_name[slot]);
+        }
     }
 }
 
@@ -1012,6 +1016,18 @@ static void skip_key(u32 bit)
     }
 }
 
+static u8 bn_row __attribute__((section(".data"))); /* MODE, LEN, TAILS */
+
+static void bounce_row(void *canvas, u32 row, const char *s)
+{
+    int y = 30 + 11 * (int)row;
+
+    if (row == bn_row) {
+        text(canvas, ">", 4, y, G_HI);
+    }
+    text(canvas, s, 14, y, row == bn_row ? G_HI : G_MID);
+}
+
 static void draw_bounce(void *canvas)
 {
     unsigned st = bn_state();
@@ -1027,21 +1043,19 @@ static void draw_bounce(void *canvas)
         dec(line, bn_track() + 1u);
     }
     text(canvas, line, 4, 18, G_HI);
-    text(canvas, bn_clip ? "< CLIP >" : "< SCENE >", 4, 34, G_MID);
+    bounce_row(canvas, 0, bn_clip ? "MODE  CLIP" : "MODE  SCENE");
+    bounce_row(canvas, 1, bn_clip && bn_len_clip ? "LEN   CLIP" : "LEN   SCENE");
+    bounce_row(canvas, 2, bn_tails ? "TAILS ON" : "TAILS OFF");
     line[0] = 0;
     dec(line, t / 10u);
     append(line, ".");
     dec(line, t % 10u);
     append(line, " s");
-    text(canvas, line, 4, 48, G_MID);
-    gfx_rect(4, 62, 120, 12, G_FRAME);
-    gfx_fill(6, 64, (int)(bn_percent() * 116u / 100u), 8, G_INV_BG);
-    text(canvas, bn_status(), 4, 80, G_HI);
-    if (st != BN_IDLE) {
-        text(canvas, "CLR:STOP", 4, 104, G_DIM);
-    } else {
-        text(canvas, "CLR:BACK", 4, 104, G_DIM);
-    }
+    text(canvas, line, 4, 64, G_MID);
+    gfx_rect(4, 76, 120, 12, G_FRAME);
+    gfx_fill(6, 78, (int)(bn_percent() * 116u / 100u), 8, G_INV_BG);
+    text(canvas, bn_status(), 4, 91, G_HI);
+    text(canvas, st != BN_IDLE ? "CLR:STOP" : "CLR:BACK", 4, 104, G_DIM);
 }
 
 static void bounce_key(u32 bit)
@@ -1054,8 +1068,14 @@ static void bounce_key(u32 bit)
     }
     if (bit == KEY_CLR) {
         state = S_MENU;
-    } else if (bit == KEY_UP || bit == KEY_DOWN || bit == KEY_LEFT || bit == KEY_RIGHT) {
-        bn_clip ^= 1u;
+    } else if (bit == KEY_UP || bit == KEY_DOWN) {
+        bn_row = (u8)((bn_row + (bit == KEY_UP ? 2u : 1u)) % 3u);
+    } else if (bit == KEY_LEFT || bit == KEY_RIGHT) {
+        if (bn_row != 1u || bn_clip) { /* a whole scene has only one length */
+            unsigned char *v = bn_row == 0u ? &bn_clip : bn_row == 1u ? &bn_len_clip : &bn_tails;
+
+            *v ^= 1u;
+        }
         bn_clear();
     } else if (bit == KEY_OK && bn_check()) {
         u8 name[9];
@@ -1213,6 +1233,9 @@ static void kitcfg_enter(void)
     kit_oct = (u8)(ms_cfg.rnd_pitch / 12u);
     if (kit_oct > 0u) {
         kit_oct--;
+    }
+    if (kit_oct > 8u) {
+        kit_oct = 8u;
     }
     kit_row = 0;
     kit_src = 0;
@@ -1591,9 +1614,9 @@ static void ct_run(void)
 static void ct_key(u32 bit)
 {
     if (bit == KEY_UP) {
-        ct_row = (u8)((ct_row + 3u) & 3u);
+        ct_row = (u8)((ct_row + 4u) % 5u);
     } else if (bit == KEY_DOWN) {
-        ct_row = (u8)((ct_row + 1u) & 3u);
+        ct_row = (u8)((ct_row + 1u) % 5u);
     } else if (bit == KEY_LEFT || bit == KEY_RIGHT) {
         int d = bit == KEY_RIGHT ? 1 : -1;
 
@@ -1606,6 +1629,8 @@ static void ct_key(u32 bit)
                 ct_dst = (u8)((ct_dst + 4 + d) & 3);
             } while (ct_dst == (ms_vec_edit & 3u));
         }
+    } else if (bit == KEY_OK && ct_row == 4u) {
+        edit_name(3, pf_corner_name[ms_vec_edit & 3u]);
     } else if (bit == KEY_OK) {
         ct_run();
     } else if (bit == KEY_CLR || bit == KEY_EDIT) {
@@ -1623,24 +1648,20 @@ static void draw_corner(void *canvas)
     c[0] = (char)('A' + (ms_vec_edit & 3u));
     append(line, c);
     ui_chrome(canvas, launcher_text, line, "OK:DO");
-    for (i = 0; i < 4u; i++) {
-        int y = 18 + (int)i * 14;
+    for (i = 0; i < 5u; i++) {
+        int y = 16 + (int)i * 12;
 
         if (i == ct_row) {
             gfx_fill(2, y + 2, 124, 11, G_INV_BG);
         }
         line[0] = 0;
+        append(line, i == 0u ? "MUTATE  AMT " : i == 1u ? "UNDO" : i == 2u ? "COPY TO "
+                     : i == 3u ? "INIT VOICE" : "RENAME");
         if (i == 0u) {
-            append(line, "MUTATE  AMT ");
             dec(line, ct_amt);
-        } else if (i == 1u) {
-            append(line, "UNDO");
         } else if (i == 2u) {
-            append(line, "COPY TO ");
             c[0] = (char)('A' + ct_dst);
             append(line, c);
-        } else {
-            append(line, "INIT VOICE");
         }
         text(canvas, line, 6, y + 2, i == ct_row ? G_INV_FG : G_HI);
     }
@@ -1754,14 +1775,15 @@ static void name_key(u32 bit)
             }
             state = S_BOUNCE;
         }
-    } else if (name_owner == 4u) {
+    } else if (name_owner == 4u || name_owner == 7u) { /* rename a preset */
         if (bit == KEY_OK || bit == KEY_CANCEL) {
-            u8 slot = (u8)(ep_row - UI_PRESET_COUNT);
+            unsigned bank = name_owner == 4u ? PF_ENGINE : PF_VECTOR;
+            u8 slot = (u8)(name_owner == 4u ? ep_row - UI_PRESET_COUNT : pr_row - 1u);
 
             pf_status[0] = 0;
             if (bit == KEY_OK) {
-                (void)pf_rename(PF_ENGINE, slot, pr_name);
-                pf_scan(PF_ENGINE);
+                (void)pf_rename(bank, slot, pr_name);
+                pf_scan(bank);
             }
             state = S_SYNTH;
         }
@@ -1906,6 +1928,8 @@ int c_key(void *self, void *ev)
                 ms_render_abort();
             }
             state = S_MENU;
+        } else if (bit == KEY_OK && ms_render.state == MS_R_ERROR) {
+            state = S_KITCFG; /* try the build again */
         }
         return 0;
     }

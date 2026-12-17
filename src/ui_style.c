@@ -83,5 +83,7 @@ void ui_knob_col(UiTextFn t, void *cv, int col, const char *label, const char *v
         ui_text_c(t, cv, label, x, 32, UI_LABEL_Y, G_DIM);
         ui_text_c(t, cv, val, x, 32, UI_VALUE_Y, G_MID);
     }
-    ui_hbar(x + 3, UI_BAR_Y, 26, v127, bipolar, focus);
+    if (v127 <= 127u) { /* above that: a label, no bar */
+        ui_hbar(x + 3, UI_BAR_Y, 26, v127, bipolar, focus);
+    }
 }

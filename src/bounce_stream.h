@@ -22,6 +22,8 @@ typedef struct {
     unsigned *ring;
     unsigned cap;   /* frames the ring holds */
     unsigned total; /* frames the file will have */
+    unsigned lead;  /* frames to drop before the first kept one */
+    volatile unsigned skipped; /* of lead, dropped so far */
     unsigned in;    /* producer's index into ring */
     unsigned out;   /* consumer's index into ring */
     volatile unsigned wr, rd; /* frames pushed / taken, never wrap */
@@ -34,6 +36,10 @@ typedef struct {
  * Returns 1 and state BS_RUN, or 0 with the error state and no file. */
 int bs_begin(Bs *b, unsigned *ring, unsigned cap, unsigned total,
              unsigned *buf, const BsIo *io);
+/* Before the first bs_push: drop `frames` first, then keep `total`. */
+void bs_lead(Bs *b, unsigned frames);
+/* Any audio seen yet, dropped or kept. */
+int bs_heard(const Bs *b);
 /* Interrupt side: frames past `total` are ignored; a block that does not fit
  * sets overrun and nothing is overwritten. */
 void bs_push(Bs *b, const float *l, const float *r, unsigned n);

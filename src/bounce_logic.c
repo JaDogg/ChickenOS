@@ -11,6 +11,29 @@ unsigned bl_frames(unsigned ticks, unsigned bpm_x10)
     return q * BL_FRAMES_PER_TICK + (r * BL_FRAMES_PER_TICK) / bpm_x10;
 }
 
+unsigned bl_clip_ticks(unsigned len, unsigned note)
+{
+    static const unsigned short ticks[11] = {288, 144, 108, 72, 54, 48, 36, 27, 24, 18, 9};
+
+    if (len == 0u || len > 128u || note > 10u) {
+        return 0u;
+    }
+    return len * ticks[note];
+}
+
+unsigned bl_take_ticks(unsigned scene, unsigned clip)
+{
+    return clip != 0u && clip < scene ? clip : scene;
+}
+
+unsigned bl_loop_frames(unsigned start, unsigned end, unsigned scene)
+{
+    if (end == 0u || end < start || end - start >= scene) {
+        return scene;
+    }
+    return end - start + 1u;
+}
+
 void bl_apply(BlSaved *s, const BlIo *io, int only_track)
 {
     unsigned t;

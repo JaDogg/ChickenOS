@@ -51,6 +51,7 @@ int bs_begin(Bs *b, unsigned *ring, unsigned cap, unsigned total,
     b->ring = ring;
     b->cap = cap;
     b->total = total;
+    b->lead = b->skipped = 0;
     b->in = b->out = 0;
     b->wr = b->rd = 0;
     b->overrun = 0;
@@ -69,12 +70,26 @@ int bs_begin(Bs *b, unsigned *ring, unsigned cap, unsigned total,
     return 1;
 }
 
+void bs_lead(Bs *b, unsigned frames) { b->lead = frames; }
+
+int bs_heard(const Bs *b) { return b->wr != 0u || b->skipped != 0u; }
+
 void bs_push(Bs *b, const float *l, const float *r, unsigned n)
 {
     unsigned i, w, left;
 
     if (b->state != BS_RUN || b->overrun) {
         return;
+    }
+    w = b->lead - b->skipped;
+    if (w != 0u) {
+        if (w > n) {
+            w = n;
+        }
+        b->skipped += w;
+        l += w;
+        r += w;
+        n -= w;
     }
     left = b->total - b->wr;
     if (n > left) {

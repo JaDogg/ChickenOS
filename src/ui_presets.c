@@ -40,7 +40,7 @@ static const PresetOv HAT[] = {
 };
 
 static const PresetOv LEAD[] = {
-    {PI_VA_WAVE, 0}, {PI_VA_STACK, 1}, {PI_VA_DETUNE, 74}, {PI_VA_GLIDE, 10},
+    {PI_VA_WAVE, 0}, {PI_VA_STACK, 1}, {PI_VA_DETUNE, 74},
     {PI_MIX_FM, 12}, {PI_FLT_CUT, 100}, {PI_FLT_RESO, 26},
     {PI_AEG_A, 2}, {PI_AEG_D, 30}, {PI_AEG_S, 90}, {PI_AEG_R, 30},
     {PI_PLFO_DEPTH, 8}, {PI_PLFO_RATE, 70}, {0xFF, 0}

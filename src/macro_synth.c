@@ -26,6 +26,7 @@
 #include <enaga/dsp.h>
 
 #include "macro_synth.h"
+#include "stk_layout.h"
 #include "ui_fmt.h"
 
 extern u8 synth_is_stepped(int pi);
@@ -45,6 +46,7 @@ typedef u32 (*file_sync_fn)(void *fil);
 typedef u32 (*file_unlink_fn)(const char *path);
 typedef u32 (*file_mkdir_fn)(const char *path);
 typedef u32 (*file_read_fn)(void *fil, void *buf, u32 *count);
+typedef u32 (*file_rename_fn)(const char *from, const char *to);
 
 #define CACHE_WBINV ((cache_wbinv_fn)0xC16ACA00u)
 #define CACHE_WB ((cache_wb_fn)0xC16ACA20u)
@@ -57,6 +59,7 @@ typedef u32 (*file_read_fn)(void *fil, void *buf, u32 *count);
 #define FILE_UNLINK ((file_unlink_fn)0xC1602A7Cu)
 #define FILE_MKDIR ((file_mkdir_fn)0xC1602B04u)
 #define FILE_READ ((file_read_fn)0xC1602B80u)
+#define FILE_RENAME ((file_rename_fn)0xC1602A84u)
 #define MODE_READ 0x01u
 
 #define MODE_APPEND_WRITE 0x32u
@@ -99,7 +102,7 @@ static void ms_set_decim(u32 sh)
 /* --- .bigdata (see the header comment) --- */
 static float sub_va[1024] __attribute__((section(".bigdata"))) = {0.0f};
 static float sub_fm[1024] __attribute__((aligned(8))); /* .far */
-static float sub_nz[1024] __attribute__((aligned(8))); /* .far: cleared by ensure_init */
+static float sub_nz[1024] __attribute__((aligned(8))); /* .far: cleared every sub-block */
 static float sub_work[1024] __attribute__((aligned(8))); /* .far */
 u16 obuf[4096] __attribute__((section(".bigdata"))) = {0}; /* also skipback.c */
 static float aud_ring[MS_RING_FRAMES] __attribute__((section(".smfdata")));
@@ -116,10 +119,6 @@ static const u8 wav_header[44] = {
 static const char *const pool_dirs[3] = {
     "SmplTrek", "SmplTrek/Pool", "SmplTrek/Pool/Audio"
 };
-/* 118-byte mono 48 kHz 16-bit WAV header as tools/stk_export.py dress_wav()
- * writes it (RIFF/fmt/cue/LIST/data); RIFF size at 4 and data size at 114
- * are patched per pad. */
-static const u8 kit_wav_hdr[118] = {82, 73, 70, 70, 110, 0, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32, 16, 0, 0, 0, 1, 0, 1, 0, 128, 187, 0, 0, 0, 119, 1, 0, 2, 0, 16, 0, 99, 117, 101, 32, 28, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 100, 97, 116, 97, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 76, 73, 83, 84, 30, 0, 0, 0, 97, 100, 116, 108, 108, 97, 98, 108, 18, 0, 0, 0, 1, 0, 0, 0, 84, 101, 109, 112, 111, 58, 32, 48, 48, 48, 46, 48, 0, 0, 100, 97, 116, 97, 0, 0, 0, 0};
 static const char kit_dirs_k[3][20] = {"SmplTrek", "SmplTrek/Pool", "SmplTrek/Pool/Kit"};
 static const char name_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
 #define NAME_CHAR_COUNT 38u
@@ -278,7 +277,7 @@ void ms_config_defaults(ms_config_t *c)
     c->va_pulsew = 64;    /* 50% */
     c->va_sync = 0;
     c->va_sub = 0;        /* sub off */
-    c->va_glide = 0;
+    c->va_drop = 0;
     c->fm_ratio = 1;      /* ratio 2, as V1 */
     c->fm_index = 32;     /* index 2.0, as V1 */
     c->fm_level = 80;
@@ -305,7 +304,7 @@ void ms_config_defaults(ms_config_t *c)
     c->flt_keytrk = 0;
     c->flt_fegd = 64;     /* no FEG depth */
     c->flt_lforate = 0;
-    c->flt_lfod = 64;     /* no FLFO depth */
+    c->flt_lfod = 0;      /* no FLFO depth */
     c->flt_c2d = 0;
     c->aeg_a = 8;         /* ~10 ms */
     c->aeg_d = 28;        /* ~200 ms */
@@ -325,15 +324,15 @@ void ms_config_defaults(ms_config_t *c)
     c->env_vel = 64;
     c->plfo_wave = 0;
     c->plfo_rate = 0;
-    c->plfo_depth = 64;   /* no depth */
+    c->plfo_depth = 0;    /* no depth */
     c->plfo_dest = 0;
     c->alfo_wave = 0;
     c->alfo_rate = 0;
-    c->alfo_depth = 64;
+    c->alfo_depth = 0;
     c->alfo_dest = 1;
     c->flfo_wave = 0;
     c->flfo_rate = 0;
-    c->flfo_depth = 64;
+    c->flfo_depth = 0;
     c->flfo_dest = 2;
     c->dna_save = 0;   /* vector corner A slot */
     c->dna_load = 1;   /* corner B slot */
@@ -366,7 +365,7 @@ void ms_config_copy(ms_config_t *dst, const ms_config_t *src)
 #define OFF(f) ((u16)offsetof(ms_config_t, f))
 const u16 ms_param_offsets[MS_PARAM_COUNT] = {
     OFF(va_wave), OFF(va_stack), OFF(va_detune), OFF(va_level),
-    OFF(va_pulsew), OFF(va_sync), OFF(va_sub), OFF(va_glide),
+    OFF(va_pulsew), OFF(va_sync), OFF(va_sub), OFF(va_drop),
     OFF(fm_ratio), OFF(fm_index), OFF(fm_level), OFF(fm_fdbk),
     OFF(fm_wave), OFF(fm_detune), OFF(fm_modlvl), OFF(fm_oct),
     OFF(nz_type), OFF(nz_level), OFF(nz_lpcut), OFF(nz_tone),
@@ -481,24 +480,25 @@ static float fm_oct_ratio(u8 v)
 #define MS_NOISE_SEED (*(volatile u32 *)0xC16F3EE4u ^ *(volatile u32 *)0xC1500CF4u)
 #endif
 
-static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
+/* Set the oscillator pitch; the FM pair follows the VA frequency. */
+static __attribute__((noinline)) void voice_set_pitch(ms_voice_t *v,
+                                                     const ms_config_t *c, float freq)
 {
-    u32 i;
-    float freq = note_freq(v->note);
-    float inv_rate = ms_inv_rate;
-    float ratio = 1.0f;
-    if (c->fm_ratio == 1u) {
-        ratio = 2.0f;
-    } else if (c->fm_ratio == 2u) {
-        ratio = 3.0f;
-    }
-    v->dt_va = freq * inv_rate;
+    float ratio = c->fm_ratio == 1u ? 2.0f : c->fm_ratio == 2u ? 3.0f : 1.0f;
+
+    v->dt_va = freq * ms_inv_rate;
     v->inv_dt_va = enaga_reciprocal(v->dt_va);
     v->dt_fm = v->dt_va * fm_oct_ratio(c->fm_oct);
     v->dt_mod = v->dt_fm * ratio;
     v->dp_va = phase_inc(v->dt_va);
     v->dp_fm = phase_inc(v->dt_fm);
     v->dp_mod = phase_inc(v->dt_mod);
+}
+
+static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
+{
+    u32 i;
+    voice_set_pitch(v, c, note_freq(v->note));
     v->bq_cut = 0.0f;
     for (i = 0; i < 7u; i++) {
         v->va_osc[i].phase = 0;
@@ -549,8 +549,7 @@ void ms_voice_init(ms_voice_t *v, const ms_config_t *c, u8 note, u8 vel)
     v->note = note;
     v->vel = vel;
     v->gate = 1;
-    v->glide_from = (float)note;
-    v->glide_pos = 1.0f;
+    v->drop = 1.0f;
     voice_reset_dsp(v, c);
 }
 
@@ -848,14 +847,7 @@ void ms_vec_init(void)
 
 void ms_note_on(u8 note, u8 vel)
 {
-    u8 prev = ms_voice.note;
-    u8 was_gate = ms_voice.gate;
     ms_vec_begin(note, vel, ms_cfg.rnd_name, 1u);
-    /* Legato glide: set AFTER init, which resets the glide state. */
-    if (was_gate && ms_cfg.va_glide > 0u && prev != oct_note(&vec_cfg, note) && !vec_xf) {
-        ms_voice.glide_from = (float)prev;
-        ms_voice.glide_pos = 0.0f;
-    }
     ms_ring.active = 1;
     ms_cfg.rnd_pitch = note; /* the render uses the last auditioned pitch */
 }
@@ -993,8 +985,13 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         float g, k, a1;
         float master, vel_scale;
         u32 combine = c->mix_combine;
+        /* This chunk's place: short chunks must not overwrite earlier ones. */
+        float *w = out == sub_work ? sub_work + done : sub_work;
         if (m > 1024u) {
             m = 1024u;
+        }
+        if (v->drop > 0.0f && c->va_drop > 0u && m > 64u) {
+            m = 64u; /* short blocks while the pitch is moving */
         }
         /* Where the release starts inside this sub-block, if anywhere. */
         if (release_frame != 0xFFFFFFFFu) {
@@ -1004,23 +1001,17 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                 rel_at = rf - f0;
             }
         }
-        /* Glide: advance the pitch toward the target note. */
-        if (v->glide_pos < 1.0f && c->va_glide > 0u) {
-            float glide_ms = knob_ms(c->va_glide, 2000.0f);
-            float step = (float)m * enaga_reciprocal(glide_ms * ms_khz);
-            v->glide_pos += step;
-            if (v->glide_pos > 1.0f) {
-                v->glide_pos = 1.0f;
-            }
-            {
-                float semi = v->glide_from
-                           + (v->glide_pos * ((float)v->note - v->glide_from));
-                float freq = 440.0f * enaga_semitones(semi - 69.0f);
-                v->dt_va = freq * ms_inv_rate;
-                v->inv_dt_va = enaga_reciprocal(v->dt_va);
-                v->dt_fm = v->dt_va * fm_oct_ratio(c->fm_oct);
-                v->dp_va = phase_inc(v->dt_va);
-                v->dp_fm = phase_inc(v->dt_fm);
+        /* Pitch drop: starts up to 48 semitones high and falls onto the
+         * note (tau 30 ms). FM pair follows, so ratios hold. */
+        if (v->drop > 0.0f && c->va_drop > 0u) {
+            float semi = v->drop * knob01(c->va_drop) * 48.0f;
+            voice_set_pitch(v, c, note_freq(v->note) * enaga_semitones(semi));
+            if (semi < 0.02f) {
+                v->drop = 0.0f; /* this pass already set the pitch within 2 cents */
+            } else {
+                /* exp(-m/tau) written as a semitone ratio: 12/ln 2 = 17.31 */
+                v->drop *= enaga_semitones(-17.31f * (float)m
+                                           * enaga_reciprocal(30.0f * ms_khz));
             }
         }
         /* LFOs at control rate (once per sub-block). */
@@ -1028,6 +1019,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         /* FEG / MEG are read as scalars. FOLD also feeds the MEG curve
          * into the carrier (through sub_nz), so it still needs the buffer. */
         feg_level = env_split_advance(&v->feg, &v->feg_s, m, rel_at);
+        enaga_clear(sub_nz, (int)m); /* noise is added, so start empty */
         if (combine == MS_COMBINE_FOLD) {
             render_env_split(&v->meg, &v->meg_s, sub_nz, m, rel_at);
             meg_level = v->meg.level;
@@ -1158,29 +1150,29 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             } else if (amt > 1.0f) {
                 amt = 1.0f;
             }
-            enaga_clear(sub_work, (int)m);
+            enaga_clear(w, (int)m);
             switch (combine) {
             case MS_COMBINE_SUM:
-                enaga_mix(sub_work, sub_va, (int)m, lva);
-                enaga_mix(sub_work, sub_fm, (int)m, lfm);
-                enaga_mix(sub_work, sub_nz, (int)m, lnz);
+                enaga_mix(w, sub_va, (int)m, lva);
+                enaga_mix(w, sub_fm, (int)m, lfm);
+                enaga_mix(w, sub_nz, (int)m, lnz);
                 break;
             case MS_COMBINE_RING:
-                enaga_mix_product(sub_work, sub_va, sub_fm, (int)m, lva * lfm * 2.0f);
-                enaga_mix(sub_work, sub_nz, (int)m, lnz);
+                enaga_mix_product(w, sub_va, sub_fm, (int)m, lva * lfm * 2.0f);
+                enaga_mix(w, sub_nz, (int)m, lnz);
                 break;
             case MS_COMBINE_FOLD:
             case MS_COMBINE_SYNC:
             case MS_COMBINE_WARP:
                 /* Sources are already combined by the generation loops. */
-                enaga_mix(sub_work, sub_va, (int)m, lva);
-                enaga_mix(sub_work, sub_fm, (int)m, lfm);
-                enaga_mix(sub_work, sub_nz, (int)m, lnz);
+                enaga_mix(w, sub_va, (int)m, lva);
+                enaga_mix(w, sub_fm, (int)m, lfm);
+                enaga_mix(w, sub_nz, (int)m, lnz);
                 break;
             case MS_COMBINE_AMIX:
                 for (i = 0; i < m; i++) {
                     float a = sub_fm[i] < 0.0f ? -sub_fm[i] : sub_fm[i];
-                    sub_work[i] = sub_va[i] * lva * (0.5f + 0.5f * a * amt)
+                    w[i] = sub_va[i] * lva * (0.5f + 0.5f * a * amt)
                                   + sub_fm[i] * lfm * 0.5f + sub_nz[i] * lnz;
                 }
                 break;
@@ -1189,27 +1181,27 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                     float av = sub_va[i] < 0.0f ? -sub_va[i] : sub_va[i];
                     float af = sub_fm[i] < 0.0f ? -sub_fm[i] : sub_fm[i];
                     float s = ((sub_va[i] >= 0.0f) == (sub_fm[i] >= 0.0f)) ? 1.0f : -1.0f;
-                    sub_work[i] = s * (av * lva + af * lfm) * 0.5f + sub_nz[i] * lnz;
+                    w[i] = s * (av * lva + af * lfm) * 0.5f + sub_nz[i] * lnz;
                 }
                 break;
             case MS_COMBINE_GATE:
                 for (i = 0; i < m; i++) {
                     float af = sub_fm[i] < 0.0f ? -sub_fm[i] : sub_fm[i];
                     float gated = af > amt * lva ? 0.0f : sub_va[i];
-                    sub_work[i] = gated * lva + sub_fm[i] * lfm + sub_nz[i] * lnz;
+                    w[i] = gated * lva + sub_fm[i] * lfm + sub_nz[i] * lnz;
                 }
                 break;
             case MS_COMBINE_FLIP:
                 for (i = 0; i < m; i++) {
                     float af = sub_fm[i] < 0.0f ? -sub_fm[i] : sub_fm[i];
                     float va = af > amt * lva ? -sub_va[i] : sub_va[i];
-                    sub_work[i] = va * lva + sub_fm[i] * lfm + sub_nz[i] * lnz;
+                    w[i] = va * lva + sub_fm[i] * lfm + sub_nz[i] * lnz;
                 }
                 break;
             default:
-                enaga_mix(sub_work, sub_va, (int)m, lva);
-                enaga_mix(sub_work, sub_fm, (int)m, lfm);
-                enaga_mix(sub_work, sub_nz, (int)m, lnz);
+                enaga_mix(w, sub_va, (int)m, lva);
+                enaga_mix(w, sub_fm, (int)m, lfm);
+                enaga_mix(w, sub_nz, (int)m, lnz);
                 break;
             }
         }
@@ -1244,27 +1236,27 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             switch (c->flt_type) {
             case MS_FILT_LP12:
                 enaga_svf_process(&v->svf1, &v->svf_c, ENAGA_SVF_LOW,
-                                  sub_work, sub_work, (int)m);
+                                  w, w, (int)m);
                 break;
             case MS_FILT_LP24:
                 enaga_svf_cascade(&v->svf1, &v->svf_c, &v->svf2, &v->svf_c,
-                                  ENAGA_SVF_LOW, sub_work, sub_work, (int)m);
+                                  ENAGA_SVF_LOW, w, w, (int)m);
                 break;
             case MS_FILT_BP12:
                 enaga_svf_process(&v->svf1, &v->svf_c, ENAGA_SVF_BAND,
-                                  sub_work, sub_work, (int)m);
+                                  w, w, (int)m);
                 break;
             case MS_FILT_BP24:
                 enaga_svf_cascade(&v->svf1, &v->svf_c, &v->svf2, &v->svf_c,
-                                  ENAGA_SVF_BAND, sub_work, sub_work, (int)m);
+                                  ENAGA_SVF_BAND, w, w, (int)m);
                 break;
             case MS_FILT_HP12:
                 enaga_svf_process(&v->svf1, &v->svf_c, ENAGA_SVF_HIGH,
-                                  sub_work, sub_work, (int)m);
+                                  w, w, (int)m);
                 break;
             case MS_FILT_HP24:
                 enaga_svf_cascade(&v->svf1, &v->svf_c, &v->svf2, &v->svf_c,
-                                  ENAGA_SVF_HIGH, sub_work, sub_work, (int)m);
+                                  ENAGA_SVF_HIGH, w, w, (int)m);
                 break;
             case MS_FILT_NOTCH:
             case MS_FILT_PEAK:
@@ -1280,13 +1272,13 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                                             ? ENAGA_BIQUAD_NOTCH : ENAGA_BIQUAD_PEAK,
                                         cut_hz, q, 0.0f, ms_rate_f);
                 }
-                enaga_biquad_process(&v->bq, &v->bq_c, sub_work, sub_work, (int)m);
+                enaga_biquad_process(&v->bq, &v->bq_c, w, w, (int)m);
                 break;
             }
         }
         /* --- DRIVE + DYNAMICS --- */
         if (c->mix_drive > 0u) {
-            enaga_tanh_buffer(sub_work, (int)m, 1.0f + knob01(c->mix_drive) * 3.0f);
+            enaga_tanh_buffer(w, (int)m, 1.0f + knob01(c->mix_drive) * 3.0f);
         }
         if (c->mix_crush > 0u) {
             /* CRSH: 12 bits at 1 down to 2 bits at 127. */
@@ -1294,16 +1286,16 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             float step = enaga_reciprocal(steps);
 
             for (i = 0; i < m; i++) {
-                sub_work[i] = (float)enaga_floor_int(sub_work[i] * steps + 0.5f) * step;
+                w[i] = (float)enaga_floor_int(w[i] * steps + 0.5f) * step;
             }
         }
-        compress(&v->comp, sub_work, m);
+        compress(&v->comp, w, m);
         if (dc_rate != ms_rate_f) {
             dc_rate = ms_rate_f;
             dc_coef = enaga_dc_blocker_coefficient(10.0f, ms_rate_f);
         }
         enaga_dc_blocker_process(&v->dc, dc_coef,
-                                 sub_work, sub_work, (int)m);
+                                 w, w, (int)m);
         /* --- SUB sine (post-filter, follows the note one octave down) --- */
         if (c->va_sub != 0u) {
             float sub_freq = note_freq(v->note) * 0.5f;
@@ -1311,7 +1303,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             u32 sub_dp = (u32)(i32)(sub_freq * ms_inv_rate * 4294967296.0f);
             for (i = 0; i < m; i++) {
                 v->sub_phase += sub_dp;
-                sub_work[i] += enaga_sin_turns(enaga_unipolar(v->sub_phase))
+                w[i] += enaga_sin_turns(enaga_unipolar(v->sub_phase))
                                * sub_level;
             }
         }
@@ -1327,15 +1319,15 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             }
             enaga_scale(sub_va, (int)m, gain);
         }
-        enaga_multiply(sub_work, sub_va, (int)m);
+        enaga_multiply(w, sub_va, (int)m);
         master = knob01(c->mix_master);
         /* Velocity: 1 when VEL is 0, vel/127 when VEL is 127. */
         vel_scale = (1.0f - knob01(c->env_vel)) + knob01(c->env_vel) * knob01(v->vel);
-        enaga_scale(sub_work, (int)m, master * vel_scale);
+        enaga_scale(w, (int)m, master * vel_scale);
         /* Copy out when the destination is not the work buffer itself. */
         if (out != sub_work) {
             for (i = 0; i < m; i++) {
-                out[done + i] = sub_work[i];
+                out[done + i] = w[i];
             }
         }
         done += m;
@@ -1441,18 +1433,22 @@ void ms_audition_mix(float *out_l, float *out_r, u32 frames)
 
 static void *wav_fil = 0;
 
-static u32 write_all(const void *buf, u32 nbytes)
+/* Shared with skipback.c so only one copy is linked. */
+u32 ms_file_write(void *fil, const void *buf, u32 nbytes)
 {
     u32 r;
+
     ms_render.wr_count = nbytes;
-    r = FILE_WRITE(ms_render.fil, buf, &ms_render.wr_count);
+    r = FILE_WRITE(fil, buf, &ms_render.wr_count);
     if (r != 0u) {
         return r;
     }
-    if (ms_render.wr_count != nbytes) {
-        return 0xFFFFu; /* short write */
-    }
-    return 0u;
+    return ms_render.wr_count != nbytes ? 0xFFFFu : 0u; /* short write */
+}
+
+static u32 write_all(const void *buf, u32 nbytes)
+{
+    return ms_file_write(ms_render.fil, buf, nbytes);
 }
 
 static void wav_close(void)
@@ -1460,6 +1456,18 @@ static void wav_close(void)
     if (wav_fil != 0) {
         (void)FILE_CLOSE(wav_fil);
         wav_fil = 0;
+    }
+}
+
+/* A kit is written under a temporary name and renamed when complete. */
+static char kit_tmp[40];
+static u32 kit_tmp_live;
+
+static void kit_drop_tmp(void)
+{
+    if (kit_tmp_live) {
+        (void)FILE_UNLINK(kit_tmp);
+        kit_tmp_live = 0;
     }
 }
 
@@ -1472,6 +1480,8 @@ static void render_fail(u32 err)
         (void)FILE_CLOSE(ms_render.fil);
         ms_render.fil = 0;
     }
+    kit_drop_tmp();
+    ms_render.kit = 0;
     ms_render.state = MS_R_ERROR;
     set_text_status("RENDER ERR");
 }
@@ -1702,6 +1712,9 @@ static u32 kit_pad_frames(u32 p)
             return WAV_SILENT; /* a pad with no slice */
         }
         n = ms_wav.cut[p + 1u] - ms_wav.cut[p];
+        if (n == 0u) {
+            return WAV_SILENT;
+        }
         return n > WAV_PAD_MAX ? WAV_PAD_MAX : n;
     }
     if (ms_wav.on) {
@@ -1900,35 +1913,18 @@ static void kit_voices_render(u32 n)
     }
 }
 
-/* Start of pad p: the 118-byte header (and the 18-byte ISDT prefix for
- * p > 0) go out as one write, then the voice restarts at the pad's note. */
+/* Record layout, as m_theory/write_stk.py (kits from it play on hardware):
+ * ISDT(16) + plain 44-byte WAV header + PCM + 0 or 2 zeros to a 4-byte
+ * boundary. The ISDT size counts all four. */
+/* Start of pad p: the headers go out as one write (pad 0's ISDT is part of
+ * the prelude), then the voice restarts at the pad's note. */
 static u32 kit_start_pad(u32 p)
 {
     u8 *b = (u8 *)obuf;
-    u32 n = 0, i;
     u32 frames = kit_pad_frames(p);
     u32 ch = kit_channels();
-    u32 data = frames * 2u * ch;
-    u32 wavlen = 118u + data;
-    if (p > 0u) {
-        b[0] = 0; b[1] = 0;
-        b[2] = 'I'; b[3] = 'S'; b[4] = 'D'; b[5] = 'T';
-        put_u32_le(b + 6, wavlen + 18u);
-        put_u32_le(b + 10, p);
-        put_u32_le(b + 14, 1u);
-        n = 18u;
-    }
-    for (i = 0; i < 118u; i++) {
-        b[n + i] = kit_wav_hdr[i];
-    }
-    put_u32_le(b + n + 4, 110u + data);
-    put_u32_le(b + n + 114, data);
-    if (ch == 2u) {
-        b[n + 22] = 2;                       /* channels */
-        put_u32_le(b + n + 28, 192000u);     /* byte rate */
-        b[n + 32] = 4;                       /* block align */
-    }
-    CACHE_WB(b, n + 118u, 0x7fffu, 1);
+    u32 n = kit_write_pad_headers(b, p, frames, ch);
+    CACHE_WB(b, n, 0x7fffu, 1);
     if (ms_wav.on) {
         wav_start_pad(p);
     } else {
@@ -1936,67 +1932,22 @@ static u32 kit_start_pad(u32 p)
         kit_set_release(frames);
     }
     ms_render.frame_in_file = 0;
-    return write_all(b, n + 118u);
+    return write_all(b, n);
 }
 
-/* The .stk prelude: 32-byte header, KTDT (15 x 280-byte pad entries,
- * 12-byte footer, first ISDT header). 0x10A4 bytes, one write. */
-static u32 kit_write_prelude(void)
+static u32 ms_kit_write_prelude(void)
 {
     u8 *b = (u8 *)obuf;
-    static const u8 magic[16] = {'V', 'D', 'K', '0', 0, 0, 0, 0,
-                                 0, 0, 0, 0, 0x10, 0, 0, 0};
-    static const char dir[] = "SmplTrek/Pool/Audio/Drum/";
-    u32 i, p, j, frames = kit_pad_frames(0);
-    for (i = 0; i < 0x10A4u; i++) {
-        b[i] = 0;
-    }
-    for (i = 0; i < 16u; i++) {
-        b[i] = magic[i];
-    }
-    b[16] = 'K'; b[17] = 'T'; b[18] = 'D'; b[19] = 'T';
-    put_u32_le(b + 20, 0x1084u);
-    {   /* bytes 4-7 = whole file size; stock plays nothing if it is short */
-        u32 total = 0x10A4u + 14u * 18u + 2u;
-        for (p = 0; p < 15u; p++) {
-            total += 118u + kit_pad_frames(p) * 2u * kit_channels();
-        }
-        put_u32_le(b + 4, total);
-    }
-    put_u32_le(b + 28, 1u);
+    u32 rec[15];
+    u32 p;
+
     for (p = 0; p < 15u; p++) {
-        u8 *e = b + 0x20u + p * 280u;
-        u32 k = 0;
-        for (i = 0; dir[i] != 0; i++) {
-            e[k++] = (u8)dir[i];
-        }
-        for (j = 0; j < 8u && ms_render.name_base[j] != 0; j++) {
-            e[k++] = ms_render.name_base[j];
-        }
-        e[k++] = '/'; e[k++] = 'p'; e[k++] = 'a'; e[k++] = 'd';
-        e[k++] = (u8)('0' + (p >= 10u ? 1u : 0u));
-        e[k++] = (u8)('0' + (p >= 10u ? p - 10u : p));
-        e[k++] = '.'; e[k++] = 'w'; e[k++] = 'a'; e[k++] = 'v';
-        e[256] = (u8)(ms_render.kit_notes[p] & 0x7Fu); /* pad note, like BASS_CMaj3 (hw: 100 here showed 0 notes) */
-        e[259] = 0x7F;
-        e[273] = ms_kit_choke;
-        {   /* colour: root note pink, other octaves alternate blue/green;
-             * slices are not notes, so one colour */
-            u32 d = (u32)ms_render.kit_notes[p] - (u32)ms_render.kit_notes[0];
-            e[274] = ms_wav.on && ms_wav.slices ? 2u
-                   : (d % 12u == 0u) ? 22u : ((d / 12u) & 1u) ? 6u : 2u;
-        }
+        rec[p] = kit_record_bytes(kit_pad_frames(p), kit_channels());
     }
-    b[0x20u + 4200u + 8u] = 0x64;
-    {
-        u8 *t = b + 0x20u + 4212u;
-        t[0] = 'I'; t[1] = 'S'; t[2] = 'D'; t[3] = 'T';
-        put_u32_le(t + 4, 118u + frames * 2u * kit_channels() + 18u);
-        put_u32_le(t + 8, 0u);
-        put_u32_le(t + 12, 1u);
-    }
-    CACHE_WB(b, 0x10A4u, 0x7fffu, 1);
-    return write_all(b, 0x10A4u);
+    kit_write_prelude(b, ms_render.name_base, rec, ms_render.kit_notes, ms_kit_choke,
+                      (u8)(ms_wav.on && ms_wav.slices));
+    CACHE_WB(b, STK_PRELUDE_BYTES, 0x7fffu, 1);
+    return write_all(b, STK_PRELUDE_BYTES);
 }
 
 static u32 kit_open(void)
@@ -2009,11 +1960,13 @@ static u32 kit_open(void)
             return 0xFFFDu;
         }
     }
-    ms_render.fil = open_fresh(ms_render.path);
+    kit_path_to_tmp(kit_tmp, ms_render.path);
+    ms_render.fil = open_fresh(kit_tmp);
     if (ms_render.fil == 0) {
         return 0xFFFEu;
     }
-    r = kit_write_prelude();
+    kit_tmp_live = 1;
+    r = ms_kit_write_prelude();
     if (r != 0u) {
         return r;
     }
@@ -2021,21 +1974,6 @@ static u32 kit_open(void)
     ms_render.block_idx = 0;
     ms_render.blocks_total = 15u;
     return kit_start_pad(0);
-}
-
-static void kit_set_path(void)
-{
-    static const char dir[] = "SmplTrek/Pool/Kit/";
-    u32 i = 0, j = 0;
-    while (dir[i] != 0) {
-        ms_render.path[j++] = dir[i++];
-    }
-    for (i = 0; i < 8u && ms_render.name_base[i] != 0; i++) {
-        ms_render.path[j++] = (char)ms_render.name_base[i];
-    }
-    ms_render.path[j++] = '.'; ms_render.path[j++] = 's'; /* lowercase: hw ignores .STK */
-    ms_render.path[j++] = 't'; ms_render.path[j++] = 'k';
-    ms_render.path[j] = 0;
 }
 
 void ms_kit_begin(const u8 *notes, u32 nv)
@@ -2052,11 +1990,12 @@ void ms_kit_begin(const u8 *notes, u32 nv)
         (void)FILE_MKDIR(kit_dirs_k[i]);
     }
     ms_render.kit = 1;
-    kit_set_path();
+    kit_set_path(ms_render.path, ms_render.name_base);
     ms_render.state = MS_R_OVERWRITE_ASK;
     if (file_exists_fn && !file_exists_fn(ms_render.path)) {
-        if (kit_open() != 0u) {
-            render_fail(0xFFFEu);
+        u32 r = kit_open();
+        if (r != 0u) {
+            render_fail(r);
             return;
         }
         ms_render.state = MS_R_RENDERING;
@@ -2127,14 +2066,18 @@ static u32 kit_step(void)
         }
         budget = budget > n ? budget - n : 0u;
         if (ms_render.frame_in_file >= frames) {
+            if (kit_pad_tail(kit_pad_frames(ms_render.kit_pad), kit_channels()) != 0u) {
+                static const u8 zeros[2] = {0, 0};
+                r = write_all(zeros, 2u);
+                if (r != 0u) {
+                    render_fail(r);
+                    return ms_render.state;
+                }
+            }
             ms_render.kit_pad++;
             ms_render.block_idx = ms_render.kit_pad;
             if (ms_render.kit_pad >= 15u) {
-                static const u8 trailer[2] = {0, 0};
-                r = write_all(trailer, 2u);
-                if (r == 0u) {
-                    r = FILE_SYNC(ms_render.fil);
-                }
+                r = FILE_SYNC(ms_render.fil);
                 {
                     u32 cl = FILE_CLOSE(ms_render.fil);
 
@@ -2143,6 +2086,12 @@ static u32 kit_step(void)
                 ms_render.fil = 0;
                 wav_close();
                 release_frame = 0xFFFFFFFFu;
+                if (r == 0u) {
+                    (void)FILE_UNLINK(ms_render.path); /* may not exist */
+                    r = FILE_RENAME(kit_tmp, ms_render.path);
+                    /* from here the temp file is the only copy: keep it */
+                    kit_tmp_live = 0;
+                }
                 if (r != 0u) {
                     render_fail(r);
                     return ms_render.state;
@@ -2172,6 +2121,7 @@ void ms_render_begin(const ms_config_t *c)
         return; /* one render at a time */
     }
     ms_render.kit = 0;
+    kit_tmp_live = 0;
     for (i = 0; i < 3u; i++) {
         (void)FILE_MKDIR(pool_dirs[i]); /* ignore: may already exist */
     }
@@ -2248,6 +2198,7 @@ void ms_render_abort(void)
         ms_render.fil = 0;
     }
     wav_close();
+    kit_drop_tmp();
     ms_render.kit = 0;
     ms_render.state = MS_R_IDLE;
     release_frame = 0xFFFFFFFFu;

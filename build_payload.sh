@@ -32,7 +32,7 @@ CFLAGS="-march=c674x -mlittle-endian -Os $SIZE_FLAGS \
     -ffreestanding -fno-builtin -nostdlib -fno-asynchronous-unwind-tables \
     -fno-exceptions -ffunction-sections -fdata-sections -msdata=none -fno-zero-initialized-in-bss \
     -Wall -Wextra -Werror"
-CFLAGS_UI="-march=c674x -mlittle-endian -Os $SIZE_FLAGS \
+CFLAGS_UI="-fno-tree-dse -fno-inline-small-functions -finline-limit=1 -fno-jump-tables -fweb -march=c674x -mlittle-endian -Os $SIZE_FLAGS \
     -Werror=frame-larger-than=16384 -Werror=vla -Werror=alloca \
     -ffreestanding -fno-builtin -nostdlib -fno-asynchronous-unwind-tables \
     -fno-exceptions -ffunction-sections -fdata-sections -msdata=none -fno-zero-initialized-in-bss \
@@ -68,12 +68,16 @@ done
 # shellcheck disable=SC2086
 "$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/wav_kit.o" "$SRC/wav_kit.c"
 "$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/skipback.o" "$SRC/skipback.c"
+for bmod in bounce bounce_logic bounce_stream; do
+  # shellcheck disable=SC2086
+  "$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$SRC" -c -o "$BUILD/$bmod.o" "$SRC/$bmod.c"
+done
 "$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$SRC" -c -o "$BUILD/slice.o" "$SRC/slice.c"
 "$BIN/tic6x-elf-gcc" $CFLAGS_UI -I "$VENDOR/include" -I "$SRC" -c -o "$BUILD/slice_ui.o" "$SRC/slice_ui.c"
 OBJS="$BUILD/stubs.o \
     $BUILD/ui_gfx.o $BUILD/ui_fmt.o $BUILD/ui_pics.o $BUILD/ui_presets.o $BUILD/ui_synth.o $BUILD/ui_units.o $BUILD/ui_style.o $BUILD/ui_icons.o $BUILD/ui_synth_tab.o $BUILD/ui_pic.o $BUILD/ui_pic_env.o $BUILD/ui_pic_filter.o $BUILD/ui_pic_lfomix.o \
     $BUILD/launcher.o $BUILD/macro_synth.o $BUILD/fx_audition.o \
-    $BUILD/smf.o $BUILD/smf_format.o $BUILD/smf_seq.o $BUILD/preset_file.o $BUILD/wav_kit.o $BUILD/skipback.o $BUILD/slice.o $BUILD/slice_ui.o"
+    $BUILD/smf.o $BUILD/smf_format.o $BUILD/smf_seq.o $BUILD/preset_file.o $BUILD/wav_kit.o $BUILD/skipback.o $BUILD/bounce.o $BUILD/bounce_logic.o $BUILD/bounce_stream.o $BUILD/slice.o $BUILD/slice_ui.o"
 for mod in oscillator filter envelope dynamics buffer; do
   # shellcheck disable=SC2086
   "$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -c -o "$BUILD/$mod.o" "$VENDOR/runtime/dsp/$mod.c"

@@ -27,7 +27,7 @@ typedef struct {
     u8 kind;
     u8 maxv;
     u8 minv;
-    u8 ms_scale; /* K_MS: 124 attack/glide, 248 decay/release */
+    u8 ms_scale; /* K_MS: 124 attack, 248 decay/release */
     const char *const *names;
 } Knob;
 
@@ -72,7 +72,7 @@ enum {
     PI_VA_PULSEW,
     PI_VA_SYNC,
     PI_VA_SUB,
-    PI_VA_GLIDE,
+    PI_VA_DROP,
     PI_FM_RATIO,
     PI_FM_INDEX,
     PI_FM_LEVEL,

@@ -8,6 +8,16 @@
 /* Audio frames at 48000 Hz for tick span at bpm_x10 (200..3000). */
 unsigned bl_frames(unsigned ticks, unsigned bpm_x10);
 
+/* One pass of a clip in ticks: len steps (1..128) of note code 0..10
+ * (1/1, 1/2, 1/4., 1/4, 1/8., 1/4T, 1/8, 1/16., 1/8T, 1/16, 1/32). 0 = not valid. */
+unsigned bl_clip_ticks(unsigned len, unsigned note);
+/* The clip, never past the scene; the scene when the clip is not valid. */
+unsigned bl_take_ticks(unsigned scene, unsigned clip);
+
+/* One pass of a LOOP clip in 48 kHz frames from its START and END (END is the
+ * last frame, 0 = empty slot), never past the scene; the scene when not valid. */
+unsigned bl_loop_frames(unsigned start, unsigned end, unsigned scene);
+
 typedef struct {
     unsigned (*get_mute)(unsigned t);
     void (*set_mute)(unsigned t, unsigned v);

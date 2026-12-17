@@ -6,6 +6,7 @@
 #include "skipback.h"
 #include "shared.h"
 #include "smf.h"
+#include "macro_synth.h"
 
 typedef void (*render_fn)(void *out);
 typedef void *(*malloc_fn)(u32 n);
@@ -195,10 +196,7 @@ static void put32(u8 *p, u32 v)
 
 static u32 write_all(const void *buf, u32 n)
 {
-    static u32 count DATA;
-
-    count = n;
-    return F_WRITE(fil, buf, &count) != 0u || count != n;
+    return ms_file_write(fil, buf, n);
 }
 
 static void fail(const char *why)

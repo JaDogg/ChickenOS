@@ -22,6 +22,8 @@
 #define CURSOR_SCENE REG32(0xC150380Cu)
 #define TRACK_TYPE ((const volatile u32 *)0xC16ED768u)
 #define METRONOME REG32(0xC14FACB0u)
+#define CLIP_REC 0xC143A6E8u
+#define LOOP_CLIP 0xC13DAF08u /* [START][END] frames per track and scene */
 #define CLOCK_MS REG32(0xC16F3EE4u)
 #define START_TIMEOUT_MS 3000u
 #define CHUNK_FRAMES 2048u /* 8 KiB a write, as the skipback save */
@@ -30,6 +32,8 @@
 extern unsigned short obuf[4096];
 
 unsigned char bn_clip DATA = 1u;
+unsigned char bn_len_clip DATA;
+unsigned char bn_tails DATA = 1u;
 static u8 bn_phase DATA;
 static const char *bn_msg DATA;
 static u32 began DATA;
@@ -83,9 +87,27 @@ unsigned bn_track(void)
     return t < BL_TRACKS && TRACK_TYPE[t] != 0u ? t : 0u;
 }
 
-unsigned bn_frames(void)
+/* live clip settings: byte 2 = LEN, byte 4 = NOTE (10 tracks, 16 scenes) */
+static u32 clip_ticks(void)
 {
-    u32 bpm = (u32)GET_TEMPO_X10(), ticks = SCENE_TICKS;
+    u32 t = bn_track(), s = CURSOR_SCENE;
+    const volatile u8 *r;
+    u32 type;
+
+    if (s >= 16u || t >= 10u) {
+        return 0u;
+    }
+    type = TRACK_TYPE[t];
+    if (type < 2u || type > 4u) {
+        return 0u; /* LEN x NOTE is for SHOT, INST and DRUM */
+    }
+    r = (const volatile u8 *)(CLIP_REC + 140u * t + 1400u * s);
+    return bl_clip_ticks(r[2], r[4]);
+}
+
+static unsigned frames_of(u32 ticks)
+{
+    u32 bpm = (u32)GET_TEMPO_X10();
 
     /* the tick limit keeps bl_frames() in range */
     if (bpm < 200u || bpm > 3000u || ticks > 0x10000u) {
@@ -94,13 +116,29 @@ unsigned bn_frames(void)
     return bl_frames(ticks, bpm);
 }
 
+unsigned bn_frames(void)
+{
+    u32 ticks = SCENE_TICKS, t = bn_track(), s = CURSOR_SCENE;
+
+    if (bn_clip && bn_len_clip) {
+        if (TRACK_TYPE[t] == 1u && s < 16u) {
+            const volatile u32 *r =
+                (const volatile u32 *)(LOOP_CLIP + 4416u * t + 276u * s);
+            return bl_loop_frames(r[0], r[1], frames_of(ticks));
+        }
+        ticks = bl_take_ticks(ticks, clip_ticks());
+    }
+    return frames_of(ticks);
+}
+
 unsigned bn_percent(void)
 {
     if (bn_phase == BN_IDLE) {
         return 0u;
     }
-    return bn_phase == BN_SAVE ? bs_percent(&stream)
-                               : stream.wr / (stream.total / 100u + 1u);
+    return bn_phase == BN_SAVE
+               ? bs_percent(&stream)
+               : (stream.skipped + stream.wr) / ((stream.lead + stream.total) / 100u + 1u);
 }
 
 int bn_check(void)
@@ -186,6 +224,8 @@ void bn_start(const unsigned char *name)
         finish("CARD ERROR");
         return;
     }
+    /* round one is dropped, so reverb and delay tails ring into the start */
+    bs_lead(&stream, bn_tails ? frames_of(SCENE_TICKS) : 0u);
     sb_feed(&stream);
     bl_apply(&saved, &IO, bn_clip ? (int)bn_track() : -1);
     began = CLOCK_MS;
@@ -212,12 +252,12 @@ void bn_step(void)
         if (bs_full(&stream)) {
             silence_ui(); /* everything is captured: the rest is writing */
             bn_phase = BN_SAVE;
-        } else if (stream.wr != 0u && SEQ_STATE == 0u) {
+        } else if (bs_heard(&stream) && SEQ_STATE == 0u) {
             bs_abort(&stream);
             bl_restore(&saved, &IO);
             finish("STOPPED");
             return;
-        } else if (stream.wr == 0u && CLOCK_MS - began > START_TIMEOUT_MS) {
+        } else if (!bs_heard(&stream) && CLOCK_MS - began > START_TIMEOUT_MS) {
             bs_abort(&stream);
             silence_ui();
             finish("DID NOT START");

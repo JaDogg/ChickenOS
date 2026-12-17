@@ -26,6 +26,7 @@ u16 pf_used;
 char pf_slot_name[PF_SLOTS][9];
 char pf_status[24];
 u8 pf_corner_name[4][9];
+u8 pf_preset_name[9];
 static u8 names_ready;
 /* card I/O buffer in payload RAM, not the task stack (as smf.c's filebuf) */
 static u8 pf_buf[PF_VEC_MAX + 1u] __attribute__((section(".smfdata")));
@@ -175,6 +176,23 @@ int pf_decode_engine(const u8 *buf, u32 n, ms_config_t *c, u8 *name9)
     return PF_OK;
 }
 
+/* corner j as the VECTOR tab shows it: its own name, else its slot's label */
+static void shown_name(u32 j, u8 *out8)
+{
+    static const char def[] = "CORNER_";
+    const char *s = (const char *)pf_corner_name[j];
+    u32 i;
+
+    for (i = 0; i < 7u && s[i] == def[i]; i++) {
+    }
+    if (s[0] == 0 || i == 7u) {
+        s = ui_slot_name((u8)((u32)(corner_slot_cfg(j) - ms_slots)));
+    }
+    for (i = 0; i < PF_NAME; i++) {
+        out8[i] = *s ? clean((u8)*s++) : (u8)'_';
+    }
+}
+
 u32 pf_encode_vector(u8 *out)
 {
     u32 i, j;
@@ -185,13 +203,15 @@ u32 pf_encode_vector(u8 *out)
     out[1] = 'H';
     out[2] = 'K';
     out[3] = 'V';
-    out[4] = PF_VERSION;
+    out[4] = PF_VEC_VERSION;
     out[5] = (u8)PF_ENG_PARAMS;
     out[6] = (u8)(ms_vec_edit & 3u);
     out[7] = (u8)PF_VEC_PARAMS;
     p = out + PF_VEC_HDR;
+    put_name(p, pf_preset_name);
+    p += PF_NAME;
     for (j = 0; j < 4u; j++) {
-        put_name(p, pf_corner_name[j]);
+        shown_name(j, p);
         p += PF_NAME;
     }
     for (i = 0; i < PF_VEC_PARAMS; i++) {
@@ -216,17 +236,17 @@ int pf_decode_vector(const u8 *buf, u32 n)
     const u8 *p;
 
     if (n < PF_VEC_HDR || buf[0] != 'C' || buf[1] != 'H' || buf[2] != 'K' || buf[3] != 'V' ||
-        buf[4] != PF_VERSION) {
+        buf[4] != PF_VEC_VERSION) {
         return PF_ERR_FORMAT;
     }
     cnt = buf[5];
     edit = buf[6] & 3u;
     vcnt = buf[7];
     if (cnt > PF_ENG_PARAMS || vcnt > PF_VEC_PARAMS ||
-        n < PF_VEC_HDR + 4u * PF_NAME + vcnt + 4u * cnt) {
+        n < PF_VEC_HDR + 5u * PF_NAME + vcnt + 4u * cnt) {
         return PF_ERR_FORMAT;
     }
-    p = buf + PF_VEC_HDR;
+    p = buf + PF_VEC_HDR + PF_NAME; /* the preset name is only for the list */
     for (j = 0; j < 4u; j++) {
         get_name(names[j], p);
         p += PF_NAME;
@@ -340,6 +360,16 @@ int pf_save(u8 kind, u8 slot)
     }
     pf_names_init();
     if (kind == PF_VECTOR) {
+        /* overwriting keeps the slot's name; a new slot is PRESETnn */
+        static const char fresh[] = "PRESET";
+        u32 i;
+
+        for (i = 0; i < PF_NAME; i++) {
+            pf_preset_name[i] = (pf_used >> slot) & 1u ? (u8)pf_slot_name[slot][i]
+                              : i < 6u ? (u8)fresh[i]
+                              : (u8)('0' + (i == 6u ? (slot + 1u) / 10u : (slot + 1u) % 10u));
+        }
+        pf_preset_name[PF_NAME] = 0;
         n = pf_encode_vector(buf);
     } else {
         n = pf_encode_engine(&ms_cfg, pf_corner_name[ms_vec_edit & 3u], buf);
