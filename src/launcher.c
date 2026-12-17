@@ -23,6 +23,7 @@ extern unsigned fx_audition_installed, fx_audition_why, fx_audition_active, fx_a
 #include "slice_ui.h"
 #include "wav_kit.h"
 #include "skipback.h"
+#include "bounce.h"
 
 typedef void (*pad_rgb_fn)(int pad, int r, int g, int b);
 #define PAD_RGB_SET ((pad_rgb_fn)0xC15F3068u)
@@ -61,6 +62,7 @@ typedef void (*text_fn)(void *canvas, const char *text, const Point *pos,
 /* knob push switch bits, per the stock test page map (KNOBS) */
 #define KEY_VPRESS 4u
 #define KEY_HOME 27u
+#define KEY_STOP 29u
 #define KEY_ENC_A 1u /* SAVE / insert */
 #define KEY_ENC_C 2u /* RENAME */
 #define KEY_DELETE 32u /* FUNC+CLR, not a real key bit */
@@ -68,12 +70,12 @@ typedef void (*text_fn)(void *canvas, const char *text, const Point *pos,
 #define ENC_VALUE 4
 
 /* Fixed tag (no __DATE__: replay and browser patcher bytes must match). */
-#define CHICKEN_BUILD "R32"
+#define CHICKEN_BUILD "R33"
 
-enum { S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG, S_RES9, S_WAV, S_CORNER, S_SKIP, S_SLICE };
+enum { S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG, S_RES9, S_WAV, S_CORNER, S_SKIP, S_SLICE, S_BOUNCE };
 /* EXTRA menu rows. The last one shows the build tag; with -DDIAGNOSTIC_DEBUG
  * in CFLAGS it is the DIAG screen instead. */
-enum { ROW_SYNTH = 0, ROW_SMF, ROW_KIT, ROW_SKIP, ROW_INFO, ROW_LAST, MENU_N };
+enum { ROW_SYNTH = 0, ROW_SMF, ROW_KIT, ROW_SKIP, ROW_BOUNCE, ROW_INFO, ROW_LAST, MENU_N };
 
 static u32 magic;
 static u32 consumed; /* key bits whose press the launcher swallowed */
@@ -136,6 +138,7 @@ static void fresh_entry_check(void)
             ms_overwrite_cancel();
         }
         fx_audition_restore();
+        bn_abort();
         sb_abort();
         func_held = 0;
         state = S_MENU;
@@ -279,6 +282,7 @@ static void draw_menu(void *canvas)
         {ICON_MIDI,  "EXPORT SMF",  "track + scene",      "to Pool/SMF .mid"},
         {ICON_SYNTH, "STK KIT",     "synth/WAV to scale", "to Pool/Kit .stk"},
         {ICON_SYNTH, "SKIPBACK",    "keep last 16 s",     "to Pool/Audio .wav"},
+        {ICON_SYNTH, "BOUNCE",      "clip or scene",      "to Pool/Audio .wav"},
         {ICON_INFO,  "INFORMATION", "versions + patches", "build info"},
 #ifdef DIAGNOSTIC_DEBUG
         {ICON_INFO,  "DIAG",        "device counters",    "key + pad hits"},
@@ -308,6 +312,9 @@ static void draw_menu(void *canvas)
     d2 = MENU[menu_row].d2;
     if (menu_row == ROW_KIT && ms_render.status[0] == 'K') {
         d2 = ms_render.status;
+    }
+    if (menu_row == ROW_BOUNCE && sb_state() != SB_OFF) {
+        d2 = "SKIPBACK IS ON"; /* shared buffer: OK does nothing */
     }
     text(canvas, MENU[menu_row].d1, 4, 93, G_DIM);
     text(canvas, d2, 4, 104, G_DIM);
@@ -892,7 +899,7 @@ static void draw_name(void *canvas)
     u8 cur;
     u8 ch;
 
-    ui_chrome(canvas, launcher_text, "NAME", name_owner == 1u ? "OK EXPORT" : name_owner == 5u ? "OK SAVE" : (name_owner >= 2u ? "OK DONE" : "OK RENDER"));
+    ui_chrome(canvas, launcher_text, "NAME", name_owner == 1u ? "OK EXPORT" : name_owner == 5u ? "OK SAVE" : name_owner == 6u ? "OK BOUNCE" : (name_owner >= 2u ? "OK DONE" : "OK RENDER"));
     cur = name_cursor();
     for (i = 0; i < 8u; i++) {
         int x = 8 + (int)i * 14;
@@ -909,7 +916,7 @@ static void draw_name(void *canvas)
             text(canvas, line, x + 3, y + 2, G_HI);
         }
     }
-    if (name_owner < 3u || name_owner == 5u) {
+    if (name_owner < 3u || name_owner >= 5u) {
         text(canvas, name_owner == 1u ? ".mid" : (name_owner == 2u ? ".stk" : ".wav"), 8 + 8 * 14 - 18, 52, G_DIM);
     }
     text(canvas, "A:INS CLR:DEL", 4, 64, G_DIM);
@@ -1005,9 +1012,63 @@ static void skip_key(u32 bit)
     }
 }
 
+static void draw_bounce(void *canvas)
+{
+    unsigned st = bn_state();
+    unsigned t = bn_frames() / (SB_RATE / 10u);
+
+    ui_chrome(canvas, launcher_text, "BOUNCE",
+              st == BN_REC ? "RECORDING" : st == BN_SAVE ? "SAVING" : "OK:NAME");
+    line[0] = 0;
+    append(line, "SCENE ");
+    dec(line, bn_scene() + 1u);
+    if (bn_clip) {
+        append(line, "  TRACK ");
+        dec(line, bn_track() + 1u);
+    }
+    text(canvas, line, 4, 18, G_HI);
+    text(canvas, bn_clip ? "< CLIP >" : "< SCENE >", 4, 34, G_MID);
+    line[0] = 0;
+    dec(line, t / 10u);
+    append(line, ".");
+    dec(line, t % 10u);
+    append(line, " s");
+    text(canvas, line, 4, 48, G_MID);
+    gfx_rect(4, 62, 120, 12, G_FRAME);
+    gfx_fill(6, 64, (int)(bn_percent() * 116u / 100u), 8, G_INV_BG);
+    text(canvas, bn_status(), 4, 80, G_HI);
+    if (st != BN_IDLE) {
+        text(canvas, "CLR:STOP", 4, 104, G_DIM);
+    } else {
+        text(canvas, "CLR:BACK", 4, 104, G_DIM);
+    }
+}
+
+static void bounce_key(u32 bit)
+{
+    if (bn_state() != BN_IDLE) {
+        if (bit == KEY_CLR || bit == KEY_STOP || bit == KEY_DELETE) {
+            bn_abort();
+        }
+        return;
+    }
+    if (bit == KEY_CLR) {
+        state = S_MENU;
+    } else if (bit == KEY_UP || bit == KEY_DOWN || bit == KEY_LEFT || bit == KEY_RIGHT) {
+        bn_clip ^= 1u;
+        bn_clear();
+    } else if (bit == KEY_OK && bn_check()) {
+        u8 name[9];
+
+        bn_default_name(name);
+        edit_name(6u, name);
+    }
+}
+
 static void service(void)
 {
     sb_step();
+    bn_step();
     if (state != S_SYNTH) {
         fx_audition_restore();
     }
@@ -1081,6 +1142,8 @@ int c_draw(void *self, void *canvas)
         draw_corner(canvas);
     } else if (state == S_SKIP) {
         draw_skip(canvas);
+    } else if (state == S_BOUNCE) {
+        draw_bounce(canvas);
     }
     leave_n++;
     return 0;
@@ -1421,6 +1484,9 @@ static void menu_key(u32 bit)
             kitcfg_enter();
         } else if (menu_row == ROW_SKIP) {
             state = S_SKIP;
+        } else if (menu_row == ROW_BOUNCE && sb_state() == SB_OFF) {
+            bn_clear();
+            state = S_BOUNCE;
 #ifdef DIAGNOSTIC_DEBUG
         } else if (menu_row == ROW_LAST) {
             state = S_DIAG;
@@ -1681,6 +1747,13 @@ static void name_key(u32 bit)
             }
             state = S_SKIP;
         }
+    } else if (name_owner == 6u) {
+        if (bit == KEY_OK || bit == KEY_CANCEL) {
+            if (bit == KEY_OK) {
+                bn_start(pr_name);
+            }
+            state = S_BOUNCE;
+        }
     } else if (name_owner == 4u) {
         if (bit == KEY_OK || bit == KEY_CANCEL) {
             u8 slot = (u8)(ep_row - UI_PRESET_COUNT);
@@ -1779,6 +1852,7 @@ int c_key(void *self, void *ev)
         if (ms_render.state == MS_R_RENDERING) {
             ms_render_abort();
         }
+        bn_abort();
         sb_abort();
         func_held = 0;
         state = S_MENU;
@@ -1857,6 +1931,10 @@ int c_key(void *self, void *ev)
     }
     if (state == S_CORNER) {
         ct_key(bit);
+        return 0;
+    }
+    if (state == S_BOUNCE) {
+        bounce_key(bit);
         return 0;
     }
     if (state == S_SKIP) {

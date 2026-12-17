@@ -38,6 +38,8 @@ static short *ring DATA;
 static render_fn orig DATA;
 static volatile u32 sbk_state DATA;
 static volatile u32 wpos DATA, filled DATA, blocks DATA;
+static Bs *volatile feed DATA; /* BOUNCE stream, in SB_STREAM */
+#define SEQ_STATE (*(volatile u32 *)0xC1500C88u) /* 4 = playing */
 static void *fil DATA;
 static u32 save_at DATA, save_left DATA, save_total DATA; /* bytes */
 static const char *sbk_status DATA;
@@ -79,7 +81,7 @@ static void tap(void *out)
 
     orig(out);
     blocks++;
-    if (sbk_state != SB_REC) {
+    if (sbk_state != SB_REC && (sbk_state != SB_STREAM || SEQ_STATE != 4u)) {
         return;
     }
     n = *(const volatile u32 *)(blk + 4);
@@ -88,6 +90,10 @@ static void tap(void *out)
     }
     l = (const float *)(blk + 16);
     r = (const float *)(blk + 528);
+    if (sbk_state == SB_STREAM) {
+        bs_push(feed, l, r, n);
+        return;
+    }
     w = wpos * 2u;
     for (i = 0; i < n; i++) {
         ring[w] = to_s16(l[i]);
@@ -132,6 +138,25 @@ void sb_start(void)
     }
     sbk_status = "";
     restart_ring();
+    hook();
+}
+
+unsigned *sb_lend(void)
+{
+    if (sbk_state == SB_SAVING || sbk_state == SB_HELD) {
+        return 0;
+    }
+    sb_stop();
+    if (ring == 0) {
+        ring = (short *)BIOS_MALLOC(SB_BYTES);
+    }
+    return (unsigned *)(void *)ring;
+}
+
+void sb_feed(Bs *stream)
+{
+    feed = stream;
+    sbk_state = SB_STREAM;
     hook();
 }
 
@@ -205,6 +230,57 @@ static void set_path(const unsigned char *name)
     *d = 0;
 }
 
+int sb_name_taken(const unsigned char *name)
+{
+    set_path(name);
+    return smf_file_exists(path);
+}
+
+static void make_dirs(void)
+{
+    (void)F_MKDIR("SmplTrek");
+    (void)F_MKDIR("SmplTrek/Pool");
+    (void)F_MKDIR("SmplTrek/Pool/Audio");
+}
+
+static int io_open(void *ctx)
+{
+    (void)ctx;
+    make_dirs();
+    fil = F_OPEN(path, MODE_APPEND);
+    return fil == 0;
+}
+
+static int io_write(void *ctx, const void *p, unsigned n)
+{
+    (void)ctx;
+    CACHE_WB((u32)p, n, 0x7fffu, 1);
+    return write_all(p, n) != 0u;
+}
+
+static int io_close(void *ctx)
+{
+    u32 r = F_CLOSE(fil);
+
+    (void)ctx;
+    fil = 0;
+    return r != 0u;
+}
+
+static void io_remove(void *ctx)
+{
+    (void)ctx;
+    (void)F_UNLINK(path);
+}
+
+const BsIo *sb_file_io(const unsigned char *name)
+{
+    static const BsIo IO = {io_open, io_write, io_close, io_remove, 0};
+
+    set_path(name);
+    return &IO;
+}
+
 void sb_save(const unsigned char *name)
 {
     u32 n;
@@ -223,9 +299,7 @@ void sb_save(const unsigned char *name)
         fail("NO NAME");
         return;
     }
-    (void)F_MKDIR("SmplTrek");
-    (void)F_MKDIR("SmplTrek/Pool");
-    (void)F_MKDIR("SmplTrek/Pool/Audio");
+    make_dirs();
     if (smf_file_exists(path)) {
         fail("NAME EXISTS");
         return;
@@ -258,7 +332,7 @@ void sb_step(void)
     u32 n, i, k;
     const u32 *p;
 
-    if (sbk_state == SB_REC) {
+    if (sbk_state == SB_REC || sbk_state == SB_STREAM) {
         hook();
     }
     if (sbk_state != SB_SAVING) {

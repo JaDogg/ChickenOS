@@ -12,9 +12,9 @@
  * file_unlink 0xC1602A7C, file_mkdir 0xC1602B04. file_open mode 0x32
  * (FA_OPEN_APPEND|FA_WRITE) is the only proven mode.
  *
- * Memory: sub_va, sub_fm, sub_work (1024 floats each) and obuf (4096 u16)
- * fill the 20 KiB .bigdata region exactly; sub_nz is in .far and aud_ring
- * (MS_RING_FRAMES floats) in .smfdata.
+ * Memory: sub_va (1024 floats, also the WAV read window) and obuf (4096 u16)
+ * fill the 12 KiB .bigdata region exactly; sub_fm, sub_nz, sub_work are in
+ * .far and aud_ring (MS_RING_FRAMES floats) in .smfdata.
  * The voice renders in 1024-frame sub-blocks. The file render writes
  * 2048 frames (16 KiB) per file_write. The audition ring is fed up to a
  * few sub-blocks per draw visit and drained by the FX audio hook.
@@ -98,9 +98,9 @@ static void ms_set_decim(u32 sh)
 
 /* --- .bigdata (see the header comment) --- */
 static float sub_va[1024] __attribute__((section(".bigdata"))) = {0.0f};
-static float sub_fm[1024] __attribute__((section(".bigdata"))) = {0.0f};
+static float sub_fm[1024] __attribute__((aligned(8))); /* .far */
 static float sub_nz[1024] __attribute__((aligned(8))); /* .far: cleared by ensure_init */
-static float sub_work[1024] __attribute__((section(".bigdata"))) = {0.0f};
+static float sub_work[1024] __attribute__((aligned(8))); /* .far */
 u16 obuf[4096] __attribute__((section(".bigdata"))) = {0}; /* also skipback.c */
 static float aud_ring[MS_RING_FRAMES] __attribute__((section(".smfdata")));
 

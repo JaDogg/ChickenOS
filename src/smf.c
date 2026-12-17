@@ -156,7 +156,10 @@ void smf_pick_init(void)
         set_status("NO TRACKS");
         return;
     }
-    if (!seq_first_used(&k, &q)) {
+    /* open on the clip under the home screen cursor */
+    k = seq_kind_of_track(*(volatile u32 *)0xC1503808u);
+    q = *(volatile u32 *)0xC150380Cu;
+    if ((k >= SEQ_KINDS || q >= SEQ_COUNT) && !seq_first_used(&k, &q)) {
         k = 0;
         q = 0;
     }

@@ -6,6 +6,8 @@
 #define SEQ_COUNT 16u
 /* Read the live track table; returns number of DRUM/INST tracks. */
 unsigned seq_scan(void);
+/* kind of a project track, SEQ_KINDS if it is not a DRUM/INST track */
+unsigned seq_kind_of_track(unsigned track);
 /* Tracks found by seq_scan (0..SEQ_KINDS). */
 unsigned seq_track_count(void);
 unsigned seq_track_inst(unsigned t);          /* 1 = INST, 0 = DRUM */

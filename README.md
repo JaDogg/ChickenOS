@@ -18,6 +18,7 @@ Models used and for what - Grok 4.7 medium (implementation), Composer 2.5 (imple
 - **SMF export** — export Standard MIDI from the live project sequences
 - **Presets** — vector and engine preset slots on SD
 - **Skipback** — record the last ~16 seconds of output and save a WAV to the pool
+- **Bounce** - bounce a clip or scene to WAV
 
 The manual is [ChickenOS_Manual.PDF](ChickenOS_Manual.PDF).
 

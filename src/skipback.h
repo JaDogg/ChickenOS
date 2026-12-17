@@ -2,13 +2,15 @@
 #ifndef SKIPBACK_H
 #define SKIPBACK_H
 
+#include "bounce_stream.h"
+
 #define SB_RATE 48000u
 #define SB_SECS 16u
 #define SB_FRAMES (SB_SECS * SB_RATE)
 #define SB_BYTES (SB_FRAMES * 4u) /* stereo int16 */
 
 /* HELD: disarmed, the buffer is frozen and waits to be saved */
-enum { SB_OFF = 0, SB_REC, SB_HELD, SB_SAVING };
+enum { SB_OFF = 0, SB_REC, SB_HELD, SB_SAVING, SB_STREAM };
 
 unsigned sb_state(void);
 unsigned sb_filled(void);  /* frames held, <= SB_FRAMES */
@@ -22,5 +24,13 @@ void sb_hold(void); /* disarm, keep the buffer */
 void sb_save(const unsigned char *name);  /* 8 chars, '_' padded */
 void sb_step(void);  /* every EXTRA draw: re-tap, write one chunk */
 void sb_abort(void); /* drop a save in progress */
+
+/* BOUNCE borrows the ring and the tap. sb_lend() ends skipback and returns
+ * SB_FRAMES frames (0: no memory or busy); sb_feed() taps into the stream
+ * while the sequencer plays; sb_stop() gives everything back. */
+unsigned *sb_lend(void);
+void sb_feed(Bs *stream);
+const BsIo *sb_file_io(const unsigned char *name); /* Pool/Audio/<name>.wav */
+int sb_name_taken(const unsigned char *name);       /* 8 chars, '_' padded */
 
 #endif

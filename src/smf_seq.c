@@ -130,6 +130,18 @@ unsigned seq_note_count(unsigned kind, unsigned seq)
     return n;
 }
 
+unsigned seq_kind_of_track(unsigned track)
+{
+    unsigned k;
+
+    for (k = 0; k < ntracks; k++) {
+        if (kidx[k] == track) {
+            break;
+        }
+    }
+    return k < ntracks ? k : SEQ_KINDS;
+}
+
 unsigned seq_first_used(unsigned *kind, unsigned *seq)
 {
     unsigned k, q;
