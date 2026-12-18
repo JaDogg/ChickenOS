@@ -1,6 +1,6 @@
 {
   "payload_load": "0xc3f00000",
-  "payload_limit": "0xc3f20000",
+  "payload_limit": "0xc3fa0000",
   "cave_base": "0xc16ffaa0",
   "string": {
     "feature": "launcher",

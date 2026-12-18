@@ -44,9 +44,9 @@ static int cmp_ev(const SmfEvent *a, const SmfEvent *b)
     if (a->tick != b->tick) {
         return a->tick < b->tick ? -1 : 1;
     }
-    /* note-on before note-off at the same tick */
+    /* note-off before note-on at the same tick, so a retrigger survives */
     if (a->kind != b->kind) {
-        return a->kind > b->kind ? -1 : 1;
+        return a->kind < b->kind ? -1 : 1;
     }
     if (a->pitch != b->pitch) {
         return a->pitch < b->pitch ? -1 : 1;
@@ -85,7 +85,7 @@ static void put(Out *o, const unsigned char *d, unsigned n)
 
 /* One MTrk body: the name, the events tick by tick, end of track. */
 static void track_body(Out *o, unsigned track, smf_source src, const void *sctx,
-                       unsigned last_tick)
+                       unsigned last_tick, unsigned step_ticks)
 {
     static const unsigned char names[2][4] = {{'d', 'r', 'u', 'm'}, {'i', 'n', 's', 't'}};
     unsigned char tmp[16];
@@ -107,16 +107,17 @@ static void track_body(Out *o, unsigned track, smf_source src, const void *sctx,
             }
         }
         for (i = 0; i < n; i++) {
-            unsigned char *p = put_vlq(tmp, tick - prev);
+            unsigned char *p = put_vlq(tmp, (tick - prev) * step_ticks);
 
             prev = tick;
-            *p++ = (unsigned char)((ev[i].kind ? 0x90u : 0x80u) | 13u);
+            *p++ = (unsigned char)((ev[i].kind ? 0x90u : 0x80u) | (track ? 0u : 9u));
             *p++ = (unsigned char)(ev[i].pitch & 0x7Fu);
             *p++ = (unsigned char)(ev[i].vel & 0x7Fu);
             put(o, tmp, (unsigned)(p - tmp));
         }
     }
-    put(o, tmp, (unsigned)(meta(tmp, 0, 0x2F, 0, 0) - tmp));
+    /* end of track at the clip end, even if the last note ended earlier */
+    put(o, tmp, (unsigned)(meta(tmp, (last_tick - prev) * step_ticks, 0x2F, 0, 0) - tmp));
 }
 
 static void chunk_header(Out *o, unsigned len)
@@ -128,19 +129,20 @@ static void chunk_header(Out *o, unsigned len)
 }
 
 int smf_stream(smf_source src, const void *sctx, unsigned last_tick,
-               unsigned tempo_x10, unsigned char *buf, unsigned cap,
-               smf_sink sink, void *kctx)
+               unsigned step_ticks, unsigned tempo_x10, unsigned track_mask,
+               unsigned char *buf, unsigned cap, smf_sink sink, void *kctx)
 {
-    static const unsigned char mthd[14] = {'M', 'T', 'h', 'd', 0, 0, 0, 6,
-                                           0, 1, 0, 3, 0, 72}; /* format 1, 3 tracks */
+    unsigned char mthd[14] = {'M', 'T', 'h', 'd', 0, 0, 0, 6,
+                              0, 1, 0, 1, 0, 72}; /* format 1, conductor + tracks */
     static const unsigned char ts[4] = {4, 2, 24, 8};
     unsigned char cond[32], tempo[3], *b = cond;
     unsigned uspq, track;
     Out o = {buf, cap, 0, 0, sink, kctx, 0};
 
-    if (cap == 0u || tempo_x10 == 0u) {
+    if (cap == 0u || tempo_x10 == 0u || step_ticks == 0u) {
         return 1;
     }
+    mthd[11] = (unsigned char)(1u + (track_mask & 1u) + ((track_mask >> 1) & 1u));
     uspq = (unsigned)(600000000u / tempo_x10);
     tempo[0] = (unsigned char)(uspq >> 16);
     tempo[1] = (unsigned char)(uspq >> 8);
@@ -155,9 +157,12 @@ int smf_stream(smf_source src, const void *sctx, unsigned last_tick,
         unsigned char scratch[64];
         Out count = {scratch, sizeof scratch, 0, 0, 0, 0, 0};
 
-        track_body(&count, track, src, sctx, last_tick); /* length first */
+        if (!((track_mask >> track) & 1u)) {
+            continue;
+        }
+        track_body(&count, track, src, sctx, last_tick, step_ticks); /* length first */
         chunk_header(&o, count.total);
-        track_body(&o, track, src, sctx, last_tick);
+        track_body(&o, track, src, sctx, last_tick, step_ticks);
     }
     flush(&o);
     return o.failed;
@@ -212,7 +217,7 @@ unsigned smf_build(unsigned char *out, unsigned cap,
     for (i = 0; i < n; i++) {
         last = ev[i].tick > last ? ev[i].tick : last;
     }
-    if (smf_stream(array_at, &a, last, tempo_x10, chunk, sizeof chunk, to_mem, &m)) {
+    if (smf_stream(array_at, &a, last, 1u, tempo_x10, 3u, chunk, sizeof chunk, to_mem, &m)) {
         return 0u;
     }
     return (unsigned)(m.p - out);

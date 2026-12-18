@@ -70,7 +70,7 @@ typedef void (*text_fn)(void *canvas, const char *text, const Point *pos,
 #define ENC_VALUE 4
 
 /* Fixed tag (no __DATE__: replay and browser patcher bytes must match). */
-#define CHICKEN_BUILD "R34"
+#define CHICKEN_BUILD "R35"
 
 enum { S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG, S_RES9, S_WAV, S_CORNER, S_SKIP, S_SLICE, S_BOUNCE };
 /* EXTRA menu rows. The last one shows the build tag; with -DDIAGNOSTIC_DEBUG

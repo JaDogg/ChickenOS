@@ -7,6 +7,7 @@
  *   TRACK_TYPE[track]: 1 LOOP, 2 SHOT, 3 INST, 4 DRUM, 5 MIDI, 0 empty.
  *   Track names: 8 bytes per track, separate DRUM and INST tables (may be empty). */
 #include "smf_seq.h"
+#include "bounce_logic.h"
 
 #define SEQ_PTR    (*(const unsigned char *const volatile *)0xC14ECC94u)
 #define TRACK_TYPE ((const volatile unsigned *)0xC16ED768u)
@@ -16,7 +17,7 @@
 #define TYPE_INST 3u
 #define TYPE_DRUM 4u
 #define UNITS 2048u
-#define DRUM_GATE 6u
+#define CLIP_REC ((const volatile unsigned char *)0xC143A6E8u)
 
 static const unsigned char *seq_base;
 static unsigned kstride[SEQ_KINDS];
@@ -115,14 +116,43 @@ static const unsigned char *sqdt(unsigned kind, unsigned seq)
     return seq_base + (seq * TRACKS + kidx[kind]) * UNITS * 8u;
 }
 
+/* The clip's settings record (same one BOUNCE reads): byte 2 LEN, byte 4 NOTE. */
+static const volatile unsigned char *clip_rec(unsigned kind, unsigned seq)
+{
+    return CLIP_REC + 140u * kidx[kind] + 1400u * seq;
+}
+
+unsigned seq_clip_len(unsigned kind, unsigned seq)
+{
+    unsigned len;
+
+    if (kind >= ntracks || seq >= SEQ_COUNT) {
+        return 16u;
+    }
+    len = clip_rec(kind, seq)[2];
+    return len >= 1u && len <= 128u ? len : 16u;
+}
+
+unsigned seq_clip_step_ticks(unsigned kind, unsigned seq)
+{
+    if (kind >= ntracks || seq >= SEQ_COUNT) {
+        return 18u;
+    }
+    return bl_note_ticks(clip_rec(kind, seq)[4]);
+}
+
 unsigned seq_note_count(unsigned kind, unsigned seq)
 {
     const unsigned char *s = sqdt(kind, seq);
-    unsigned i, n = 0;
+    unsigned i, n = 0, units;
     if (!s) {
         return 0;
     }
-    for (i = 0; i < UNITS; i++) {
+    units = seq_clip_len(kind, seq) * kstride[kind];
+    if (units > UNITS) {
+        units = UNITS;
+    }
+    for (i = 0; i < units; i++) {
         if (s[8u * i] != 0xFFu) {
             n++;
         }
@@ -183,18 +213,18 @@ static SmfEvent *note(SmfEvent *ev, unsigned tick, unsigned kind, unsigned unit,
     return ev + 1;
 }
 
-unsigned seq_last_tick(unsigned kind)
+unsigned seq_last_tick(unsigned kind, unsigned seq)
 {
-    return kind < ntracks ? UNITS / kstride[kind] + DRUM_GATE : 0u;
+    return kind < ntracks ? seq_clip_len(kind, seq) : 0u;
 }
 
-/* Equal consecutive units on a pad are one held note. A single drum hit
- * gets DRUM_GATE steps. */
+/* INST: equal consecutive units on a pad are one held note. DRUM: every
+ * unit is a hit with a one step gate. Steps at or past the clip LEN are empty. */
 unsigned seq_tick_events(unsigned kind, unsigned seq, unsigned tick, SmfEvent *out)
 {
     const unsigned char *s = sqdt(kind, seq);
     SmfEvent *p = out;
-    unsigned pad, stride, ty;
+    unsigned pad, stride, ty, len;
     int t = (int)tick;
 
     if (!s) {
@@ -202,26 +232,26 @@ unsigned seq_tick_events(unsigned kind, unsigned seq, unsigned tick, SmfEvent *o
     }
     stride = kstride[kind];
     ty = kinst[kind];
+    len = seq_clip_len(kind, seq);
     for (pad = 0; pad < stride; pad++) {
-        unsigned now = cell(s, stride, pad, t);
-        unsigned was = cell(s, stride, pad, t - 1);
+        unsigned now = tick < len ? cell(s, stride, pad, t) : EMPTY;
+        unsigned was = tick <= len ? cell(s, stride, pad, t - 1) : EMPTY;
 
+        if (ty == 0u) {
+            if (was != EMPTY) {
+                p = note(p, tick, 0u, was, ty);
+            }
+            if (now != EMPTY) {
+                p = note(p, tick, 1u, now, ty);
+            }
+            continue;
+        }
         if (now != EMPTY && now != was) {
             p = note(p, tick, 1u, now, ty);
         }
-        /* a held note ends here */
-        if (was != EMPTY && now != was
-            && (ty != 0u || cell(s, stride, pad, t - 2) == was)) {
+        /* a held note ends here (also at the clip end) */
+        if (was != EMPTY && now != was) {
             p = note(p, tick, 0u, was, ty);
-        }
-        if (ty == 0u && t >= (int)DRUM_GATE) {
-            int start = t - (int)DRUM_GATE;
-            unsigned hit = cell(s, stride, pad, start);
-
-            if (hit != EMPTY && hit != cell(s, stride, pad, start - 1)
-                && hit != cell(s, stride, pad, start + 1)) {
-                p = note(p, tick, 0u, hit, ty);
-            }
         }
     }
     return (unsigned)(p - out);

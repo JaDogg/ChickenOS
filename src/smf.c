@@ -16,6 +16,7 @@ typedef u32 (*file_mkdir_fn)(const char *path);
 #define FILE_UNLINK ((file_unlink_fn)FILE_UNLINK_ADDR)
 #define FILE_MKDIR ((file_mkdir_fn)FILE_MKDIR_ADDR)
 #define MODE_APPEND 0x32u
+#define GET_TEMPO_X10 ((int (*)(void))0xC1611428u)
 
 static u32 smf_magic __attribute__((section(".smfdata")));
 static unsigned char filebuf[512] __attribute__((section(".smfdata")));
@@ -121,7 +122,7 @@ static int to_file(void *fil, const unsigned char *data, unsigned n)
 static u32 write_path(const char *path)
 {
     void *fil;
-    u32 r;
+    u32 r, bpm;
 
     /* open before unlinking, so a card that opens nothing keeps the old file */
     fil = FILE_OPEN(path, MODE_APPEND);
@@ -133,7 +134,13 @@ static u32 write_path(const char *path)
     if (fil == 0) {
         return 1u;
     }
-    r = (u32)smf_stream(at_tick, 0, seq_last_tick(smf_src_kind), 1200u,
+    bpm = (u32)GET_TEMPO_X10();
+    if (bpm < 200u || bpm > 3000u) {
+        bpm = 1200u;
+    }
+    r = (u32)smf_stream(at_tick, 0, seq_last_tick(smf_src_kind, smf_src_seq),
+                        seq_clip_step_ticks(smf_src_kind, smf_src_seq), bpm,
+                        1u << seq_track_inst(smf_src_kind),
                         filebuf, sizeof filebuf, to_file, fil);
     if (FILE_CLOSE(fil) != 0u || r != 0u) {
         return 2u;

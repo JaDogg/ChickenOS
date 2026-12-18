@@ -18,7 +18,10 @@ unsigned seq_note_count(unsigned kind, unsigned seq);
 /* Events of (kind, seq) at one tick, unsorted; out holds SMF_TICK_MAX.
  * Ticks run 0 .. seq_last_tick(kind). */
 unsigned seq_tick_events(unsigned kind, unsigned seq, unsigned tick, SmfEvent *out);
-unsigned seq_last_tick(unsigned kind);
+unsigned seq_last_tick(unsigned kind, unsigned seq); /* the clip LEN in steps */
+/* The clip's LEN in steps (1..128, else 16) and ticks per step from its NOTE. */
+unsigned seq_clip_len(unsigned kind, unsigned seq);
+unsigned seq_clip_step_ticks(unsigned kind, unsigned seq);
 /* First (kind,seq) with notes at/after the given start; returns 1 if found. */
 unsigned seq_first_used(unsigned *kind, unsigned *seq);
 #endif
