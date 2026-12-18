@@ -48,7 +48,7 @@ def cmd_build(root: Path, stock: str | None) -> int:
 def cmd_ui(root: Path) -> int:
     recipe_path = root / "ui" / "recipe.json"
     patcher_path = root / "ui" / "index.html"
-    launcher_path = root / "src" / "launcher.c"
+    launcher_path = root / "src" / "app" / "launcher_state.h"
 
     recipe = json.loads(recipe_path.read_text(encoding="utf-8"))
     try:

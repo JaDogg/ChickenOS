@@ -1,0 +1,739 @@
+// Voice init, LFO, render, note on/off, and audition ring.
+#include <stdint.h>
+#include <stddef.h>
+
+#include <enaga/dsp.h>
+
+#include "macro_synth.h"
+#include "synth_internal.h"
+#include "stk_layout.h"
+#include "core/str.h"
+#include "core/stock.h"
+#include "name_edit.h"
+
+extern u8 synth_is_stepped(int pi);
+extern u8 synth_pmax(int pi);
+
+u32 ms_dbg_phase;
+u32 ms_obuf_probe;
+/* --- globals (payload RAM, .far; guard-initialised, never BSS-relied) --- */
+ms_config_t ms_cfg;
+ms_voice_t ms_voice;
+ms_render_t ms_render;
+ms_wav_src_t ms_wav __attribute__((section(".data"))) = {0};
+ms_ring_t ms_ring;
+ms_config_t ms_slots[MS_CONFIG_SLOTS];
+
+/* --- quality / rate: internal sample rate = 48000 / ms_decim --- */
+u32 ms_decim = 1u;
+u32 ms_dshift = 0u;                   /* log2(decim) */
+float ms_inv_rate = 0.0000208333333f; /* 1/rate */
+float ms_rate_f = 48000.0f;
+float ms_khz = 48.0f;                 /* frames per ms */
+void ms_set_decim(u32 sh)
+{
+    static const float inv[3] = {0.0000208333333f, 0.0000416666667f, 0.0000833333333f};
+    static const float rate[3] = {48000.0f, 24000.0f, 12000.0f};
+    static const float khz[3] = {48.0f, 24.0f, 12.0f};
+    if (sh > 2u) {
+        sh = 2u;
+    }
+    ms_dshift = sh;
+    ms_decim = 1u << sh;
+    ms_inv_rate = inv[sh];
+    ms_rate_f = rate[sh];
+    ms_khz = khz[sh];
+}
+/* --- .bigdata (see the header comment) --- */
+float sub_va[1024] __attribute__((section(".bigdata"))) = {0.0f};
+float sub_fm[1024] __attribute__((aligned(8))); /* .far */
+float sub_nz[1024] __attribute__((aligned(8))); /* .far: cleared every sub-block */
+float sub_work[1024] __attribute__((aligned(8))); /* .far */
+u16 obuf[4096] __attribute__((section(".bigdata"))) = {0}; /* also skipback.c */
+float aud_ring[MS_RING_FRAMES] __attribute__((section(".smfdata")));
+const float lfo_beats[8] = {
+    0.0625f, 0.125f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f
+};
+
+/* --- voice --- */
+
+/* Phase increment for dt turns per sample. Only the fraction of a turn
+ * matters, and a float outside i32 range must never be cast. */
+static inline u32 phase_inc(float dt)
+{
+    dt -= (float)(i32)dt;
+    if (dt >= 0.5f) {
+        dt -= 1.0f;
+    } else if (dt < -0.5f) {
+        dt += 1.0f;
+    }
+    return (u32)(i32)(dt * 4294967296.0f);
+}
+
+/* FOCT: 0 none, 1 +1, 2 +2, 3 -1, 4 -2 octaves (FM pair only). */
+static float fm_oct_ratio(u8 v)
+{
+    static const float r[5] = {1.0f, 2.0f, 4.0f, 0.5f, 0.25f};
+
+    return r[v < 5u ? v : 0u];
+}
+
+#ifndef MS_NOISE_SEED /* host unit tests give a constant: these are stock RAM words */
+#define MS_NOISE_SEED (*(volatile u32 *)0xC16F3EE4u ^ *(volatile u32 *)0xC1500CF4u)
+#endif
+
+/* Set the oscillator pitch; the FM pair follows the VA frequency. */
+static __attribute__((noinline)) void voice_set_pitch(ms_voice_t *v,
+                                                     const ms_config_t *c, float freq)
+{
+    float ratio = c->fm_ratio == 1u ? 2.0f : c->fm_ratio == 2u ? 3.0f : 1.0f;
+
+    v->dt_va = freq * ms_inv_rate;
+    v->inv_dt_va = enaga_reciprocal(v->dt_va);
+    v->dt_fm = v->dt_va * fm_oct_ratio(c->fm_oct);
+    v->dt_mod = v->dt_fm * ratio;
+    v->dp_va = phase_inc(v->dt_va);
+    v->dp_fm = phase_inc(v->dt_fm);
+    v->dp_mod = phase_inc(v->dt_mod);
+}
+
+static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
+{
+    u32 i;
+    voice_set_pitch(v, c, note_freq(v->note));
+    v->bq_cut = 0.0f;
+    for (i = 0; i < 7u; i++) {
+        v->va_osc[i].phase = 0;
+    }
+    v->fm_car.phase = 0;
+    v->fm_mod.phase = 0;
+    v->fm_prev = 0.0f;
+    v->sync_carry = 0.0f;
+    v->sub_phase = 0;
+    v->sync_osc.phase = 0;
+    v->nz_tone_lp.y = 0.0f;
+    v->svf1.s1 = 0.0f; v->svf1.s2 = 0.0f;
+    v->svf2.s1 = 0.0f; v->svf2.s2 = 0.0f;
+    v->bq.x1 = 0.0f; v->bq.x2 = 0.0f; v->bq.y1 = 0.0f; v->bq.y2 = 0.0f;
+    v->nz_lp.y = 0.0f;
+    v->dc.x1 = 0.0f; v->dc.y1 = 0.0f;
+    env_shape_from_knobs(&v->aeg_s, c->aeg_a, amp_decay_knob(c), c->aeg_s, c->aeg_r);
+    env_shape_from_knobs(&v->feg_s, c->feg_a, c->feg_d, c->feg_s, c->feg_r);
+    env_shape_from_knobs(&v->meg_s, c->meg_a, c->meg_d, c->meg_s, c->meg_r);
+    v->aeg.stage = ENAGA_ENV_ATTACK; v->aeg.level = 0.0f;
+    v->feg.stage = ENAGA_ENV_ATTACK; v->feg.level = 0.0f;
+    v->meg.stage = ENAGA_ENV_ATTACK; v->meg.level = 0.0f;
+    v->plfo.phase = 0; v->alfo.phase = 0; v->flfo.phase = 0;
+    v->lfo_hold[0] = 0.0f; v->lfo_hold[1] = 0.0f; v->lfo_hold[2] = 0.0f;
+    enaga_compressor_init(&v->comp, ms_rate_f);
+    /* Noise seed: clock ticks ^ tempo word ^ note (the V1 seed recipe). */
+    v->noise_state = MS_NOISE_SEED ^ (u32)v->note;
+    if (v->noise_state == 0u) {
+        v->noise_state = 0x12345678u;
+    }
+    v->lfo_noise_state = v->noise_state ^ 0x9E3779B9u;
+    if (v->lfo_noise_state == 0u) {
+        v->lfo_noise_state = 0x85EBCA6Bu;
+    }
+}
+
+/* Played note + octave shift (oct 3 = none), clamped to MIDI range. */
+static u8 oct_note(const ms_config_t *c, u8 note)
+{
+    int n = (int)note + 12 * ((int)c->oct - 3);
+
+    return (u8)(n < 0 ? 0 : (n > 127 ? 127 : n));
+}
+
+void ms_voice_init(ms_voice_t *v, const ms_config_t *c, u8 note, u8 vel)
+{
+    note = oct_note(c, note);
+    v->note = note;
+    v->vel = vel;
+    v->gate = 1;
+    v->drop = 1.0f;
+    voice_reset_dsp(v, c);
+}
+void ms_note_on(u8 note, u8 vel)
+{
+    ms_vec_begin(note, vel, ms_cfg.rnd_name, 1u);
+    ms_ring.active = 1;
+    ms_cfg.rnd_pitch = note; /* the render uses the last auditioned pitch */
+}
+
+void ms_audition_clear(void)
+{
+    u32 i;
+    ms_ring.active = 0;
+    ms_ring.write = 0;
+    ms_ring.read = 0;
+    for (i = 0; i < MS_RING_FRAMES; i++) {
+        aud_ring[i] = 0.0f; /* NOLOAD: junk on hardware */
+    }
+}
+
+void ms_note_off(u8 note)
+{
+    (void)note;
+    ms_vec_release();
+}
+
+/* LFO value at the current phase, -1..1. `wrapped` is 1 when the phase
+ * wrapped past a cycle boundary this step: the noise wave re-rolls its
+ * held value then (sample & hold). */
+static float lfo_value(ms_voice_t *v, u8 wave, u32 which, float phase, u8 wrapped)
+{
+    float p = phase - (float)((u32)phase); /* wrap to [0,1) */
+    switch (wave) {
+    case MS_LFO_TRI:
+        return p < 0.5f ? 4.0f * p - 1.0f : 3.0f - 4.0f * p;
+    case MS_LFO_SAW:
+        return 2.0f * p - 1.0f;
+    case MS_LFO_SQR:
+        return p < 0.5f ? 1.0f : -1.0f;
+    case MS_LFO_NOISE:
+        if (wrapped) {
+            v->lfo_hold[which] = enaga_bipolar(enaga_xorshift(&v->lfo_noise_state));
+        }
+        return v->lfo_hold[which];
+    default: /* sine */
+        return enaga_sin_turns(p);
+    }
+}
+
+/* Step the three LFO phases by n samples (32-bit phase wraps by itself);
+ * returns their values. */
+static void lfo_step(ms_voice_t *v, const ms_config_t *c, u32 n,
+                     float *plfo, float *alfo, float *flfo)
+{
+    float bpm = 120.0f; /* D-tmp-1: project tempo word when pinned */
+    float beats_per_sec = bpm * 0.0166666667f;
+    float dt_p = lfo_beats[c->plfo_rate >> 4] * beats_per_sec * ms_inv_rate;
+    float dt_a = lfo_beats[c->alfo_rate >> 4] * beats_per_sec * ms_inv_rate;
+    float dt_f = lfo_beats[c->flfo_rate >> 4] * beats_per_sec * ms_inv_rate;
+    u32 old_p = v->plfo.phase, old_a = v->alfo.phase, old_f = v->flfo.phase;
+    v->plfo.phase += (u32)(i32)(dt_p * (float)n * 4294967296.0f);
+    v->alfo.phase += (u32)(i32)(dt_a * (float)n * 4294967296.0f);
+    v->flfo.phase += (u32)(i32)(dt_f * (float)n * 4294967296.0f);
+    *plfo = lfo_value(v, c->plfo_wave, 0, enaga_unipolar(v->plfo.phase),
+                      (u8)(v->plfo.phase < old_p));
+    *alfo = lfo_value(v, c->alfo_wave, 1, enaga_unipolar(v->alfo.phase),
+                      (u8)(v->alfo.phase < old_a));
+    *flfo = lfo_value(v, c->flfo_wave, 2, enaga_unipolar(v->flfo.phase),
+                      (u8)(v->flfo.phase < old_f));
+}
+
+static float dc_rate, dc_coef; /* redone when the sample rate changes */
+
+/* Below the knee (-15 dB peak) with nothing left to release, the gain is
+ * exactly 1: skip the log/exp passes. */
+static void compress(enaga_compressor *comp, float *buf, u32 n)
+{
+    float peak = 0.0f;
+    u32 i;
+
+    for (i = 0; i < n; i++) {
+        float a = enaga_abs(buf[i]);
+
+        peak = a > peak ? a : peak;
+    }
+    if (peak <= 0.1778f && comp->reduction < 0.001f) {
+        comp->reduction = 0.0f;
+        return;
+    }
+    enaga_compressor_process(comp, buf, 0, (int)n, 0, 0);
+}
+
+/* Render one envelope for m steps into buf, splitting at rel_at (the
+ * frame inside this sub-block where the release starts, or 0xFFFFFFFF
+ * for no split): the envelope runs its current stage up to rel_at, then
+ * switches to RELEASE for the rest. */
+static void render_env_split(enaga_envelope *e, const enaga_envelope_shape *s,
+                             float *buf, u32 m, u32 rel_at)
+{
+    if (rel_at != 0xFFFFFFFFu && rel_at < m) {
+        enaga_envelope_render(e, s, buf, (int)rel_at);
+        e->stage = ENAGA_ENV_RELEASE;
+        enaga_envelope_render(e, s, buf + rel_at, (int)(m - rel_at));
+    } else {
+        enaga_envelope_render(e, s, buf, (int)m);
+    }
+}
+
+/* The same split with no buffer, for envelopes only read at block end. */
+static float env_split_advance(enaga_envelope *e, const enaga_envelope_shape *s,
+                               u32 m, u32 rel_at)
+{
+    if (rel_at != 0xFFFFFFFFu && rel_at < m) {
+        enaga_envelope_advance(e, s, (int)rel_at);
+        e->stage = ENAGA_ENV_RELEASE;
+        enaga_envelope_advance(e, s, (int)(m - rel_at));
+    } else {
+        enaga_envelope_advance(e, s, (int)m);
+    }
+    return e->level;
+}
+
+/* Render one 1024-frame sub-block of the voice. Larger n is chunked
+ * internally. `out` receives the mono float result; it must be sub_work
+ * itself or a buffer that does not alias the sub_* scratch buffers.
+ * The release frame (file render tail) is honoured via the
+ * module-static release_frame. */
+void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
+{
+    u32 done = 0;
+    while (done < n) {
+        u32 m = n - done;
+        u32 i;
+        u32 stack_count = 1u;
+        u32 rel_at = 0xFFFFFFFFu;
+        float va_dt, va_inv_dt, va_level, va_width;
+        float fm_index, fm_level, nz_level;
+        float plfo_v, alfo_v, flfo_v;
+        float feg_level, meg_level, cut_hz, q;
+        float g, k, a1;
+        float master, vel_scale;
+        u32 combine = c->mix_combine;
+        /* This chunk's place: short chunks must not overwrite earlier ones. */
+        float *w = out == sub_work ? sub_work + done : sub_work;
+        if (m > 1024u) {
+            m = 1024u;
+        }
+        if (v->drop > 0.0f && c->va_drop > 0u && m > 64u) {
+            m = 64u; /* short blocks while the pitch is moving */
+        }
+        /* Where the release starts inside this sub-block, if anywhere. */
+        if (release_frame != 0xFFFFFFFFu) {
+            u32 f0 = (ms_render.frame_in_file >> ms_dshift) + done;
+            u32 rf = release_frame >> ms_dshift;
+            if (rf >= f0 && rf < f0 + m) {
+                rel_at = rf - f0;
+            }
+        }
+        /* Pitch drop: starts up to 48 semitones high and falls onto the
+         * note (tau 30 ms). FM pair follows, so ratios hold. */
+        if (v->drop > 0.0f && c->va_drop > 0u) {
+            float semi = v->drop * knob01(c->va_drop) * 48.0f;
+            voice_set_pitch(v, c, note_freq(v->note) * enaga_semitones(semi));
+            if (semi < 0.02f) {
+                v->drop = 0.0f; /* this pass already set the pitch within 2 cents */
+            } else {
+                /* exp(-m/tau) written as a semitone ratio: 12/ln 2 = 17.31 */
+                v->drop *= enaga_semitones(-17.31f * (float)m
+                                           * enaga_reciprocal(30.0f * ms_khz));
+            }
+        }
+        /* LFOs at control rate (once per sub-block). */
+        lfo_step(v, c, m, &plfo_v, &alfo_v, &flfo_v);
+        /* FEG / MEG are read as scalars. FOLD also feeds the MEG curve
+         * into the carrier (through sub_nz), so it still needs the buffer. */
+        feg_level = env_split_advance(&v->feg, &v->feg_s, m, rel_at);
+        enaga_clear(sub_nz, (int)m); /* noise is added, so start empty */
+        if (combine == MS_COMBINE_FOLD) {
+            render_env_split(&v->meg, &v->meg_s, sub_nz, m, rel_at);
+            meg_level = v->meg.level;
+        } else {
+            meg_level = env_split_advance(&v->meg, &v->meg_s, m, rel_at);
+        }
+        /* PLFO pitch offset (semitones, +/-12). */
+        {
+            float semi = plfo_v * knob01(c->plfo_depth) * 12.0f;
+            float ratio = enaga_semitones(semi);
+            va_dt = v->dt_va * ratio;
+            va_inv_dt = enaga_reciprocal(va_dt);
+        }
+        /* --- VA (skipped for WARP: it renders after the FM loop, below) --- */
+        if (c->va_stack == 1u) {
+            stack_count = 2u;
+        } else if (c->va_stack == 2u) {
+            stack_count = 3u;
+        } else if (c->va_stack == 3u) {
+            stack_count = 7u;
+        }
+        va_level = knob01(c->va_level);
+        va_width = 0.05f + knob01(c->va_pulsew) * 0.9f;
+        enaga_clear(sub_va, (int)m);
+        if (combine != MS_COMBINE_WARP) {
+            /* SYNC 0-127 blends the free stack into the synced oscillator. */
+            float synced = combine == MS_COMBINE_SYNC ? 1.0f : knob01(c->va_sync);
+
+            if (synced > 0.0f) {
+                enaga_oscillator_sync_add(&v->sync_osc, &v->sync_carry,
+                                          &v->fm_car, v->dt_mod,
+                                          enaga_reciprocal(v->dt_mod),
+                                          sub_va, (int)m, (int)c->va_wave,
+                                          va_dt, va_inv_dt, va_level * synced,
+                                          va_width);
+            }
+            if (synced < 1.0f) {
+                float stack_level = va_level * (1.0f - synced)
+                                  * enaga_reciprocal((float)stack_count);
+
+                for (i = 0; i < stack_count; i++) {
+                    /* Per-voice detune in semitones: the knob's +/-50
+                     * cents spread across the stack. */
+                    float semi_off = ((float)i - (float)(stack_count - 1u) * 0.5f)
+                                   * detune_semi(c->va_detune) * 0.5f;
+                    float dt_i = va_dt * enaga_semitones(semi_off);
+                    enaga_oscillator_add(&v->va_osc[i], sub_va, (int)m,
+                                         (int)c->va_wave, dt_i,
+                                         enaga_reciprocal(dt_i),
+                                         stack_level,
+                                         va_width);
+                }
+            }
+        }
+        /* --- FM (per-sample, V1's loop, generalised) --- */
+        fm_index = knob01(c->fm_index) * 8.0f;
+        fm_level = knob01(c->fm_level);
+        {
+            float mod_lvl = knob01(c->fm_modlvl);
+            float fdbk = knob01(c->fm_fdbk) * 0.9f;
+            u32 dp_m = v->dp_mod;
+            u32 dp_c = c->fm_detune == 64u ? v->dp_fm
+                     : phase_inc(v->dt_fm * enaga_semitones(detune_semi(c->fm_detune)));
+            /* Carrier deviation in turns per unit of modulator. */
+            float fm_dev = fm_index * v->dt_fm;
+
+            /* FOLD: VA + noise modulate the carrier frequency. */
+            float fold_dev = combine == MS_COMBINE_FOLD ? knob01(c->mix_camt) * v->dt_fm : 0.0f;
+            u32 square = c->fm_wave == 1u; /* modulator: sine, or its sign */
+
+            for (i = 0; i < m; i++) {
+                float mod_s = enaga_sin_turns(enaga_unipolar(v->fm_mod.phase));
+                float turns;
+
+                if (square) {
+                    mod_s = mod_s >= 0.0f ? 1.0f : -1.0f;
+                }
+                turns = (mod_s * mod_lvl + v->fm_prev * fdbk) * fm_dev;
+                if (fold_dev != 0.0f) {
+                    turns += (sub_va[i] + sub_nz[i]) * fold_dev;
+                }
+                v->fm_mod.phase += dp_m;
+                v->fm_car.phase += dp_c + phase_inc(turns);
+                v->fm_prev = enaga_sin_turns(enaga_unipolar(v->fm_car.phase));
+                sub_fm[i] = v->fm_prev * fm_level;
+            }
+        }
+        /* --- NOISE --- */
+        nz_level = knob01(c->nz_level);
+        enaga_noise_add(&v->noise_state, sub_nz, (int)m, nz_level);
+        {
+            float a = enaga_one_pole_coefficient(cutoff_hz(c->nz_lpcut), ms_rate_f);
+            enaga_one_pole_process(&v->nz_lp, a, sub_nz, sub_nz, (int)m);
+            if (c->nz_type == 1u) {
+                enaga_one_pole_process(&v->nz_lp, a * 0.5f, sub_nz, sub_nz, (int)m);
+            }
+        }
+        /* TONE: 64 = flat, above = high-pass, below = low-pass. */
+        if (c->nz_tone != 64u) {
+            u32 high = c->nz_tone > 64u;
+            u32 t = high ? ((u32)c->nz_tone - 64u) * 2u : (u32)c->nz_tone * 2u;
+            float a = enaga_one_pole_coefficient(cutoff_hz((u8)(t > 127u ? 127u : t)),
+                                                 ms_rate_f);
+
+            for (i = 0; i < m; i++) {
+                float low = enaga_one_pole_step(&v->nz_tone_lp, sub_nz[i], a);
+
+                sub_nz[i] = high ? sub_nz[i] - low : low;
+            }
+        }
+        /* --- VA for WARP (after the FM loop: the FM output scales the
+         * VA phase increment, so the VA renders one sample at a time) --- */
+        if (combine == MS_COMBINE_WARP) {
+            enaga_oscillator_warp(&v->va_osc[0], sub_va, sub_fm, (int)m,
+                                  (int)c->va_wave, va_dt, knob01(c->mix_camt),
+                                  va_level, va_width);
+        }
+        /* --- COMBINE into sub_work --- */
+        {
+            float lva = knob01(c->mix_va);
+            float lfm = knob01(c->mix_fm);
+            float lnz = knob01(c->mix_nz);
+            float camt = knob01(c->mix_camt);
+            float meg = meg_level * ((float)((int)c->meg_depth - 64) * (1.0f / 63.0f));
+            float amt = camt + meg; /* MEG drives the combine amount */
+            if (amt < 0.0f) {
+                amt = 0.0f;
+            } else if (amt > 1.0f) {
+                amt = 1.0f;
+            }
+            enaga_clear(w, (int)m);
+            switch (combine) {
+            case MS_COMBINE_SUM:
+                enaga_mix(w, sub_va, (int)m, lva);
+                enaga_mix(w, sub_fm, (int)m, lfm);
+                enaga_mix(w, sub_nz, (int)m, lnz);
+                break;
+            case MS_COMBINE_RING:
+                enaga_mix_product(w, sub_va, sub_fm, (int)m, lva * lfm * 2.0f);
+                enaga_mix(w, sub_nz, (int)m, lnz);
+                break;
+            case MS_COMBINE_FOLD:
+            case MS_COMBINE_SYNC:
+            case MS_COMBINE_WARP:
+                /* Sources are already combined by the generation loops. */
+                enaga_mix(w, sub_va, (int)m, lva);
+                enaga_mix(w, sub_fm, (int)m, lfm);
+                enaga_mix(w, sub_nz, (int)m, lnz);
+                break;
+            case MS_COMBINE_AMIX:
+                for (i = 0; i < m; i++) {
+                    float a = sub_fm[i] < 0.0f ? -sub_fm[i] : sub_fm[i];
+                    w[i] = sub_va[i] * lva * (0.5f + 0.5f * a * amt)
+                                  + sub_fm[i] * lfm * 0.5f + sub_nz[i] * lnz;
+                }
+                break;
+            case MS_COMBINE_XOR:
+                for (i = 0; i < m; i++) {
+                    float av = sub_va[i] < 0.0f ? -sub_va[i] : sub_va[i];
+                    float af = sub_fm[i] < 0.0f ? -sub_fm[i] : sub_fm[i];
+                    float s = ((sub_va[i] >= 0.0f) == (sub_fm[i] >= 0.0f)) ? 1.0f : -1.0f;
+                    w[i] = s * (av * lva + af * lfm) * 0.5f + sub_nz[i] * lnz;
+                }
+                break;
+            case MS_COMBINE_GATE:
+                for (i = 0; i < m; i++) {
+                    float af = sub_fm[i] < 0.0f ? -sub_fm[i] : sub_fm[i];
+                    float gated = af > amt * lva ? 0.0f : sub_va[i];
+                    w[i] = gated * lva + sub_fm[i] * lfm + sub_nz[i] * lnz;
+                }
+                break;
+            case MS_COMBINE_FLIP:
+                for (i = 0; i < m; i++) {
+                    float af = sub_fm[i] < 0.0f ? -sub_fm[i] : sub_fm[i];
+                    float va = af > amt * lva ? -sub_va[i] : sub_va[i];
+                    w[i] = va * lva + sub_fm[i] * lfm + sub_nz[i] * lnz;
+                }
+                break;
+            default:
+                enaga_mix(w, sub_va, (int)m, lva);
+                enaga_mix(w, sub_fm, (int)m, lfm);
+                enaga_mix(w, sub_nz, (int)m, lnz);
+                break;
+            }
+        }
+        /* --- FILTER: cutoff per sub-block from base + FEG + FLFO + key-track --- */
+        {
+            /* FILTER ENV plus FENV DEP, both centred on 64 */
+            float fegd_semi = ((float)c->flt_fegd + (float)c->feg_depth - 128.0f) * 0.75f;
+            float feg_contrib;
+            float flfo_semi = flfo_v * knob01(c->flt_lfod) * 48.0f;
+            float key_semi = (float)((int)v->note - 60) * knob01(c->flt_keytrk);
+            float total_semi;
+            if (fegd_semi < 0.0f) {
+                feg_contrib = feg_level * feg_level * fegd_semi; /* exponential */
+            } else {
+                feg_contrib = feg_level * fegd_semi;
+            }
+            total_semi = feg_contrib + flfo_semi + key_semi;
+            cut_hz = cutoff_hz(c->flt_cut) * enaga_semitones(total_semi);
+            if (cut_hz < 20.0f) {
+                cut_hz = 20.0f;
+            } else if (cut_hz > 18000.0f) {
+                cut_hz = 18000.0f;
+            }
+            q = q_from_knob(c->flt_reso);
+            g = enaga_tan_pi(cut_hz * ms_inv_rate);
+            k = enaga_reciprocal(q);
+            a1 = enaga_reciprocal(1.0f + g * (g + k));
+            v->svf_c.a1 = a1;
+            v->svf_c.a2 = g * a1;
+            v->svf_c.a3 = g * v->svf_c.a2;
+            v->svf_c.k = k;
+            switch (c->flt_type) {
+            case MS_FILT_LP12:
+                enaga_svf_process(&v->svf1, &v->svf_c, ENAGA_SVF_LOW,
+                                  w, w, (int)m);
+                break;
+            case MS_FILT_LP24:
+                enaga_svf_cascade(&v->svf1, &v->svf_c, &v->svf2, &v->svf_c,
+                                  ENAGA_SVF_LOW, w, w, (int)m);
+                break;
+            case MS_FILT_BP12:
+                enaga_svf_process(&v->svf1, &v->svf_c, ENAGA_SVF_BAND,
+                                  w, w, (int)m);
+                break;
+            case MS_FILT_BP24:
+                enaga_svf_cascade(&v->svf1, &v->svf_c, &v->svf2, &v->svf_c,
+                                  ENAGA_SVF_BAND, w, w, (int)m);
+                break;
+            case MS_FILT_HP12:
+                enaga_svf_process(&v->svf1, &v->svf_c, ENAGA_SVF_HIGH,
+                                  w, w, (int)m);
+                break;
+            case MS_FILT_HP24:
+                enaga_svf_cascade(&v->svf1, &v->svf_c, &v->svf2, &v->svf_c,
+                                  ENAGA_SVF_HIGH, w, w, (int)m);
+                break;
+            case MS_FILT_NOTCH:
+            case MS_FILT_PEAK:
+            default:
+                if (cut_hz != v->bq_cut || q != v->bq_q
+                    || ms_rate_f != v->bq_rate || c->flt_type != v->bq_type) {
+                    v->bq_cut = cut_hz;
+                    v->bq_q = q;
+                    v->bq_rate = ms_rate_f;
+                    v->bq_type = c->flt_type;
+                    enaga_biquad_design(&v->bq_c,
+                                        c->flt_type == MS_FILT_NOTCH
+                                            ? ENAGA_BIQUAD_NOTCH : ENAGA_BIQUAD_PEAK,
+                                        cut_hz, q, 0.0f, ms_rate_f);
+                }
+                enaga_biquad_process(&v->bq, &v->bq_c, w, w, (int)m);
+                break;
+            }
+        }
+        /* --- DRIVE + DYNAMICS --- */
+        if (c->mix_drive > 0u) {
+            enaga_tanh_buffer(w, (int)m, 1.0f + knob01(c->mix_drive) * 3.0f);
+        }
+        if (c->mix_crush > 0u) {
+            /* CRSH: 12 bits at 1 down to 2 bits at 127. */
+            float steps = enaga_exp2(11.0f - (float)(c->mix_crush - 1u) * (10.0f / 126.0f));
+            float step = enaga_reciprocal(steps);
+
+            for (i = 0; i < m; i++) {
+                w[i] = (float)enaga_floor_int(w[i] * steps + 0.5f) * step;
+            }
+        }
+        compress(&v->comp, w, m);
+        if (dc_rate != ms_rate_f) {
+            dc_rate = ms_rate_f;
+            dc_coef = enaga_dc_blocker_coefficient(10.0f, ms_rate_f);
+        }
+        enaga_dc_blocker_process(&v->dc, dc_coef,
+                                 w, w, (int)m);
+        /* --- SUB sine (post-filter, follows the note one octave down) --- */
+        if (c->va_sub != 0u) {
+            float sub_freq = note_freq(v->note) * 0.5f;
+            float sub_level = knob01(c->va_sub) * 0.8f;
+            u32 sub_dp = (u32)(i32)(sub_freq * ms_inv_rate * 4294967296.0f);
+            for (i = 0; i < m; i++) {
+                v->sub_phase += sub_dp;
+                w[i] += enaga_sin_turns(enaga_unipolar(v->sub_phase))
+                               * sub_level;
+            }
+        }
+        /* --- AEG (rendered here, at the end: sub_va is free now that the
+         * VA render has consumed it) + master + velocity --- */
+        render_env_split(&v->aeg, &v->aeg_s, sub_va, m, rel_at);
+        env_curve(sub_va, m, c->aeg_depth);
+        {
+            float depth = knob01(c->alfo_depth);
+            float gain = 1.0f + alfo_v * depth;
+            if (gain < 0.0f) {
+                gain = 0.0f;
+            }
+            enaga_scale(sub_va, (int)m, gain);
+        }
+        enaga_multiply(w, sub_va, (int)m);
+        master = knob01(c->mix_master);
+        /* Velocity: 1 when VEL is 0, vel/127 when VEL is 127. */
+        vel_scale = (1.0f - knob01(c->env_vel)) + knob01(c->env_vel) * knob01(v->vel);
+        enaga_scale(w, (int)m, master * vel_scale);
+        /* Copy out when the destination is not the work buffer itself. */
+        if (out != sub_work) {
+            for (i = 0; i < m; i++) {
+                out[done + i] = w[i];
+            }
+        }
+        done += m;
+    }
+}
+
+/* --- audition: one 1024-frame sub-block per draw visit into the ring --- */
+void ms_audition_step(void)
+{
+    u32 w;
+    u32 i;
+    u32 blocks = 0;
+    while (ms_ring.active && blocks < MS_RING_MAX_BLOCKS &&
+           ms_ring.write - ms_ring.read < MS_RING_TARGET) {
+        if (ms_vec_idle()) {
+            ms_ring.active = 0;
+            return;
+        }
+        ms_vec_render(1024u);
+        w = ms_ring.write % MS_RING_FRAMES;
+        for (i = 0; i < 1024u; i++) {
+            aud_ring[w] = sub_work[i];
+            if (++w == MS_RING_FRAMES) {
+                w = 0;
+            }
+        }
+        ms_ring.write += 1024u;
+        blocks++;
+    }
+    /* Audio hook too slow: drop the oldest rather than overrun. */
+    if (ms_ring.write - ms_ring.read > MS_RING_FRAMES) {
+        ms_ring.read = ms_ring.write - MS_RING_FRAMES;
+    }
+}
+
+u32 ms_audition_peak(void)
+{
+    u32 i;
+    u32 n;
+    u32 at;
+    float peak = 0.0f;
+    n = ms_ring.write - ms_ring.read;
+    if (n > MS_RING_FRAMES) {
+        n = MS_RING_FRAMES;
+    }
+    if (n > 256u) {
+        n = 256u;
+    }
+    at = ms_ring.read % MS_RING_FRAMES;
+    for (i = 0; i < n; i++) {
+        float s = aud_ring[at];
+        at = at + 1u == MS_RING_FRAMES ? 0u : at + 1u;
+        if (s < 0.0f) {
+            s = -s;
+        }
+        if (s > peak) {
+            peak = s;
+        }
+    }
+    return (u32)(peak * 1000.0f);
+}
+
+void ms_audition_mix(float *out_l, float *out_r, u32 frames)
+{
+    u32 i;
+    u32 n;
+    u32 at;
+    if (out_l == 0 || out_r == 0 || frames == 0u) {
+        return;
+    }
+    n = ms_ring.write - ms_ring.read;
+    if (n > MS_RING_FRAMES) {
+        n = MS_RING_FRAMES;
+    }
+    if (n > frames) {
+        n = frames;
+    }
+    at = ms_ring.read % MS_RING_FRAMES;
+    for (i = 0; i < n; i++) {
+        float s = aud_ring[at];
+        at = at + 1u == MS_RING_FRAMES ? 0u : at + 1u;
+        float l = out_l[i] + s;
+        float r = out_r[i] + s;
+        if (l > 1.0f) {
+            l = 1.0f;
+        }
+        if (l < -1.0f) {
+            l = -1.0f;
+        }
+        if (r > 1.0f) {
+            r = 1.0f;
+        }
+        if (r < -1.0f) {
+            r = -1.0f;
+        }
+        out_l[i] = l;
+        out_r[i] = r;
+    }
+    ms_ring.read += n;
+}
