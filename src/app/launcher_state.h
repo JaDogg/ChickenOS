@@ -24,7 +24,7 @@
 #define KEY_CANCEL 33u
 #define ENC_VALUE 4
 
-#define CHICKEN_BUILD "R35"
+#define CHICKEN_BUILD "R36"
 
 enum {
     S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG,

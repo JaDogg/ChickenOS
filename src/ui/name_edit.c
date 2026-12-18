@@ -13,8 +13,16 @@
 #include "ui_style.h"
 #include "ui_synth_tab.h"
 
-static const char *const NAME_ROWS[5] = {"ABCDEFGH", "IJKLMNOPQ", "RSTUVWXYZ", "0123456789", "$_#-"};
-static u8 name_row, name_lower;
+/* Stock PROJECT RENAME grid (12 columns, read off the stock UI). Each key is
+ * a (main, shifted) pair: letters are upper/lower, the rest swap symbols.
+ * A ' ' in the shifted set is a dead key. Row 4: SHF DEL SPACE OK. */
+#define GK_ROWS 4u
+static const char *const GK_MAIN[GK_ROWS] = {"1234567890&'", "QWERTYUIOP()", "ASDFGHJKL+-=", "ZXCVBNM,._!#"};
+static const char *const GK_ALT[GK_ROWS] = {"1234567890\"@", "qwertyuiop[]", "asdfghjkl;{}", "zxcvbnm$%`^ "};
+static const u8 GK_LEN[GK_ROWS] = {12, 12, 12, 12};
+static const u8 SP_START[4] = {0, 2, 5, 9};
+enum { SP_SHF = 0, SP_DEL, SP_SPACE, SP_OK };
+static u8 gk_row, gk_col, name_shift, name_fs;
 static u8 *ne_buf;
 static u8 *ne_cur;
 
@@ -52,20 +60,39 @@ void ne_load_pad(u8 *buf, u8 *cur, const u8 *src)
     *cur = 0;
 }
 
-void name_edit_bind(u8 *buf, u8 *cur)
+static void bind(u8 *buf, u8 *cur)
 {
     ne_buf = buf;
     ne_cur = cur;
 }
 
+void name_edit_bind(u8 *buf, u8 *cur, u8 is_filename)
+{
+    bind(buf, cur);
+    name_fs = is_filename;
+}
+
+/* usable here: any char, except FAT-illegal ones in filename mode */
+static int ch_ok(u8 c)
+{
+    const char *bad = "\"*+,./:;<=>?[\\]|";
+
+    while (name_fs && *bad) {
+        if ((u8)*bad++ == c) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void ensure_bound(void)
 {
     if (name_owner == 1u) {
-        name_edit_bind(smf_name_base, &smf_name_cursor);
+        bind(smf_name_base, &smf_name_cursor);
     } else if (name_owner == 2u || name_owner == 0u) {
-        name_edit_bind(ms_render.name_base, &ms_render.name_cursor);
+        bind(ms_render.name_base, &ms_render.name_cursor);
     } else if (ne_buf != pr_name) {
-        name_edit_bind(pr_name, &pr_ncur);
+        bind(pr_name, &pr_ncur);
     }
 }
 
@@ -78,72 +105,38 @@ static void name_move(int d)
     }
 }
 
-static void name_step(int d)
+/* type c at the cursor (overwrite), then advance */
+static void name_put(u8 c)
+{
+    ne_buf[*ne_cur] = c;
+    name_move(1);
+}
+
+/* V turn: the other half of the current char's key (case or symbol) */
+static void name_swap(void)
 {
     u8 *b = ne_buf + *ne_cur;
-    const char *row = NAME_ROWS[name_row];
-    u32 len = 0, idx = 0, k;
-    u8 c = ne_up_ch(*b);
-    int found = 0;
+    u32 r, k;
 
-    while (row[len]) {
-        len++;
+    if (*b == '_') {
+        return;
     }
-    for (k = 0; k < len; k++) {
-        if ((u8)row[k] == c) {
-            idx = k;
-            found = 1;
+    for (r = 0; r < GK_ROWS; r++) {
+        for (k = 0; k < GK_LEN[r]; k++) {
+            if ((u8)GK_MAIN[r][k] == *b) {
+                if (GK_ALT[r][k] != ' ' && ch_ok((u8)GK_ALT[r][k])) {
+                    *b = (u8)GK_ALT[r][k];
+                }
+                return;
+            }
+            if ((u8)GK_ALT[r][k] == *b && *b != ' ') {
+                if (ch_ok((u8)GK_MAIN[r][k])) {
+                    *b = (u8)GK_MAIN[r][k];
+                }
+                return;
+            }
         }
     }
-    if (found) {
-        idx = (u32)((int)idx + d + (int)len * 8) % len;
-    } else {
-        idx = len / 2u;
-    }
-    c = (u8)row[idx];
-    if (name_lower && c >= 'A' && c <= 'Z') {
-        c = (u8)(c + 32);
-    }
-    *b = c;
-}
-
-static void name_row_turn(int d)
-{
-    name_row = (u8)((name_row + (d > 0 ? 1u : 4u)) % 5u);
-}
-
-static void name_case_toggle(void)
-{
-    u8 *b = ne_buf + *ne_cur;
-
-    name_lower ^= 1u;
-    if (name_lower && *b >= 'A' && *b <= 'Z') {
-        *b = (u8)(*b + 32);
-    } else if (!name_lower && *b >= 'a' && *b <= 'z') {
-        *b = (u8)(*b - 32);
-    }
-}
-
-static void name_ins(void)
-{
-    u8 c = *ne_cur;
-    u32 i;
-
-    for (i = 7u; i > (u32)c; i--) {
-        ne_buf[i] = ne_buf[i - 1u];
-    }
-    ne_buf[c] = '_';
-}
-
-static void name_del(void)
-{
-    u8 c = *ne_cur;
-    u32 i;
-
-    for (i = (u32)c; i < 7u; i++) {
-        ne_buf[i] = ne_buf[i + 1u];
-    }
-    ne_buf[7] = '_';
 }
 
 static int name_empty(void)
@@ -160,10 +153,15 @@ static int name_empty(void)
 
 static void name_backspace(void)
 {
+    u32 i;
+
     if (ne_buf[*ne_cur] == '_' && *ne_cur > 0u) {
         (*ne_cur)--;
     }
-    name_del();
+    for (i = *ne_cur; i < 7u; i++) {
+        ne_buf[i] = ne_buf[i + 1u];
+    }
+    ne_buf[7] = '_';
 }
 
 static void name_clr(void)
@@ -176,40 +174,93 @@ static void name_clr(void)
     *ne_cur = 0;
 }
 
+static u8 sp_of(u8 col)
+{
+    return col < 2u ? SP_SHF : col < 5u ? SP_DEL : col < 9u ? SP_SPACE : SP_OK;
+}
+
+static u8 gk_clamp(u8 row, u8 col)
+{
+    return (row < GK_ROWS && col >= GK_LEN[row]) ? (u8)(GK_LEN[row] - 1u) : col;
+}
+
+static void grid_move(u32 bit)
+{
+    if (bit == KEY_UP || bit == KEY_DOWN) {
+        gk_row = (u8)((gk_row + (bit == KEY_DOWN ? 1u : GK_ROWS)) % (GK_ROWS + 1u));
+        gk_col = gk_clamp(gk_row, gk_col);
+    } else if (gk_row < GK_ROWS) {
+        u8 n = GK_LEN[gk_row];
+
+        gk_col = (u8)(bit == KEY_RIGHT ? (gk_col + 1u) % n : (gk_col + n - 1u) % n);
+    } else {
+        u8 s = (u8)((sp_of(gk_col) + (bit == KEY_RIGHT ? 1u : 3u)) % 4u);
+
+        gk_col = SP_START[s];
+    }
+}
+
+static const char *owner_hint(void)
+{
+    return name_owner == 1u ? "OK EXPORT" : name_owner == 5u ? "OK SAVE"
+         : name_owner == 6u ? "OK BOUNCE" : name_owner >= 2u ? "OK DONE" : "OK RENDER";
+}
+
+static void key_cell(void *canvas, int x, int y, int w, const char *s, int on, u8 fg, u8 frame)
+{
+    if (on) {
+        gfx_fill(x, y, w, 12, G_INV_BG);
+        fg = G_INV_FG;
+    } else {
+        gfx_rect(x, y, w, 12, frame);
+    }
+    ui_text_c(launcher_text, canvas, s, x, w, y + 1, fg);
+}
+
 void name_draw(void *canvas)
 {
-    u32 i;
+    u32 i, r, k;
 
     ensure_bound();
-    u8 cur = *ne_cur;
-    u8 ch;
-
-    ui_chrome(canvas, launcher_text, "NAME",
-              name_owner == 1u ? "OK EXPORT" : name_owner == 5u ? "OK SAVE"
-              : name_owner == 6u ? "OK BOUNCE" : (name_owner >= 2u ? "OK DONE" : "OK RENDER"));
+    ui_chrome(canvas, launcher_text, "NAME", owner_hint());
     for (i = 0; i < 8u; i++) {
         int x = 8 + (int)i * 14;
-        int y = 34;
+        u8 ch = ne_buf[i];
 
-        ch = ne_buf[i];
         line[0] = (char)(ch == '_' ? ' ' : ch);
         line[1] = 0;
-        if (i == (u32)cur) {
-            gfx_fill(x, y, 12, 14, G_INV_BG);
-            ui_text(launcher_text,canvas, line, x + 3, y + 2, G_INV_FG);
+        if (i == (u32)*ne_cur) {
+            gfx_fill(x, 16, 12, 14, G_INV_BG);
+            ui_text(launcher_text, canvas, line, x + 3, 18, G_INV_FG);
         } else {
-            gfx_rect(x, y, 12, 14, G_FRAME);
-            ui_text(launcher_text,canvas, line, x + 3, y + 2, G_HI);
+            gfx_rect(x, 16, 12, 14, G_FRAME);
+            ui_text(launcher_text, canvas, line, x + 3, 18, G_HI);
         }
     }
     if (name_owner < 3u || name_owner >= 5u) {
-        ui_text(launcher_text,canvas, name_owner == 1u ? ".mid" : (name_owner == 2u ? ".stk" : ".wav"),
-                      8 + 8 * 14 - 18, 52, G_DIM);
+        ui_text(launcher_text, canvas, name_owner == 1u ? ".mid" : (name_owner == 2u ? ".stk" : ".wav"),
+                8 + 8 * 14 - 26, 32, G_DIM);
     }
-    ui_text(launcher_text,canvas, "A:INS CLR:DEL", 4, 64, G_DIM);
-    ui_text(launcher_text,canvas, "A:CUR B:ROW V:CHAR", 4, 76, G_DIM);
-    ui_text_c(launcher_text, canvas, NAME_ROWS[name_row], 0, 128, 92, G_MID);
-    ui_text(launcher_text,canvas, name_lower ? "abc" : "ABC", 4, 104, G_DIM);
+    for (r = 0; r < GK_ROWS; r++) {
+        for (k = 0; k < GK_LEN[r]; k++) {
+            int on = (r == gk_row && k == gk_col);
+            char c = name_shift ? GK_ALT[r][k] : GK_MAIN[r][k];
+
+            line[0] = c;
+            line[1] = 0;
+            key_cell(canvas, 4 + (int)k * 10, 45 + (int)r * 13, 10, line, on,
+                     ch_ok((u8)c) ? G_HI : G_GRID, G_GRID);
+        }
+    }
+    for (k = 0; k < 4u; k++) {
+        static const char *const LAB[4] = {"SHF", "DEL", "SPACE", "OK"};
+        static const u8 W[4] = {2, 3, 4, 3};
+        int on = (gk_row == GK_ROWS && sp_of(gk_col) == k);
+        u8 fg = (k == SP_SHF && name_shift) ? G_HI : k == SP_OK ? G_HI : G_MID;
+
+        key_cell(canvas, 4 + SP_START[k] * 10, 97, W[k] * 10, LAB[k], on, fg,
+                 (k == SP_OK || (k == SP_SHF && name_shift)) ? G_HI : G_FRAME);
+    }
 }
 
 void name_knob(int encoder, int delta)
@@ -220,36 +271,14 @@ void name_knob(int encoder, int delta)
     }
     if (encoder == 0) {
         name_move(delta > 0 ? 1 : -1);
-    } else if (encoder == 1) {
-        name_row_turn(delta);
-    } else {
-        name_step(delta > 0 ? 1 : -1);
+    } else if (encoder == ENC_VALUE) {
+        name_swap();
     }
 }
 
-void name_key(u32 bit)
+static void name_finish(u32 bit)
 {
-    ensure_bound();
-    if (bit == KEY_CLR && name_empty()) {
-        bit = KEY_CANCEL;
-    }
-    if (bit == KEY_LEFT) {
-        name_move(-1);
-    } else if (bit == KEY_RIGHT) {
-        name_move(1);
-    } else if (bit == KEY_UP) {
-        name_step(1);
-    } else if (bit == KEY_DOWN) {
-        name_step(-1);
-    } else if (bit == KEY_ENC_A) {
-        name_ins();
-    } else if (bit == KEY_DELETE) {
-        name_clr();
-    } else if (bit == KEY_VPRESS) {
-        name_case_toggle();
-    } else if (bit == KEY_CLR) {
-        name_backspace();
-    } else if (name_owner == 1u) {
+    if (name_owner == 1u) {
         if (bit == KEY_OK) {
             state = smf_commit() == 1 ? S_ASK : S_SMF;
         } else if (bit == KEY_CANCEL) {
@@ -305,16 +334,70 @@ void name_key(u32 bit)
     }
 }
 
-void edit_name(u8 owner, const u8 *src)
+
+static void grid_enter(void)
+{
+    if (gk_row < GK_ROWS) {
+        u8 c = (u8)(name_shift ? GK_ALT[gk_row][gk_col] : GK_MAIN[gk_row][gk_col]);
+
+        if (c != ' ' && ch_ok(c)) {
+            name_put(c);
+        }
+        return;
+    }
+    switch (sp_of(gk_col)) {
+    case SP_SHF:
+        name_shift ^= 1u;
+        break;
+    case SP_DEL:
+        name_backspace();
+        break;
+    case SP_SPACE:
+        name_put('_');
+        break;
+    default:
+        name_finish(KEY_OK);
+        break;
+    }
+}
+
+void name_key(u32 bit)
+{
+    ensure_bound();
+    if (bit == KEY_CLR && name_empty()) {
+        bit = KEY_CANCEL;
+    }
+    if (bit == KEY_UP || bit == KEY_DOWN || bit == KEY_LEFT || bit == KEY_RIGHT) {
+        grid_move(bit);
+    } else if (bit == KEY_SELR) {
+        name_finish(KEY_OK); /* right AUX "OK", as in stock */
+    } else if (bit == KEY_OK) {
+        grid_enter();
+    } else if (bit == KEY_ENC_A) {
+        name_put('_');
+    } else if (bit == 0u) {
+        name_backspace();
+    } else if (bit == KEY_VPRESS) {
+        name_shift ^= 1u;
+    } else if (bit == KEY_CLR || bit == KEY_DELETE) {
+        name_clr();
+    } else if (bit == KEY_CANCEL) {
+        name_finish(bit);
+    }
+}
+
+void edit_name(u8 owner, const u8 *src, u8 is_filename)
 {
     name_owner = owner;
+    name_fs = is_filename;
     if (owner == 1u) {
-        name_edit_bind(smf_name_base, &smf_name_cursor);
+        bind(smf_name_base, &smf_name_cursor);
     } else if (owner == 2u) {
-        name_edit_bind(ms_render.name_base, &ms_render.name_cursor);
+        bind(ms_render.name_base, &ms_render.name_cursor);
     } else {
-        name_edit_bind(pr_name, &pr_ncur);
+        bind(pr_name, &pr_ncur);
     }
     ne_load_pad(ne_buf, ne_cur, src);
+    gk_row = gk_col = name_shift = 0;
     state = S_NAME;
 }

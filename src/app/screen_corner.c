@@ -106,7 +106,7 @@ void ct_key(u32 bit)
             } while (ct_dst == (ms_vec_edit & 3u));
         }
     } else if (bit == KEY_OK && ct_row == 4u) {
-        edit_name(3, pf_corner_name[ms_vec_edit & 3u]);
+        edit_name(3, pf_corner_name[ms_vec_edit & 3u], 0);
     } else if (bit == KEY_OK) {
         ct_run();
     } else if (bit == KEY_CLR || bit == KEY_EDIT) {

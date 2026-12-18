@@ -263,7 +263,7 @@ void kitcfg_key(u32 bit)
     } else if (bit == KEY_OK) {
         if (kit_row == 3u) {
             name_owner = 2;
-            name_edit_bind(ms_render.name_base, &ms_render.name_cursor);
+            name_edit_bind(ms_render.name_base, &ms_render.name_cursor, 1);
             state = S_NAME;
         } else if (kit_row == 4u) {
             if (ms_wav.on && kit_slice) {

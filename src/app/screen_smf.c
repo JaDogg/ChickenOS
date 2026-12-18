@@ -83,7 +83,7 @@ void smf_key(u32 bit)
     if (bit == KEY_OK && smf_src_kind < SEQ_KINDS) {
         name_owner = 1;
         smf_name_default();
-        name_edit_bind(smf_name_base, &smf_name_cursor);
+        name_edit_bind(smf_name_base, &smf_name_cursor, 1);
         state = S_NAME;
     } else if (bit == KEY_UP) {
         smf_pick_move(0, 1);

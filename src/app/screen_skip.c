@@ -52,7 +52,7 @@ void skip_key(u32 bit)
                 }
                 name[8] = 0;
             }
-            edit_name(5u, name);
+            edit_name(5u, name, 1);
         }
     } else if (sb_state() == SB_SAVING) {
         return;

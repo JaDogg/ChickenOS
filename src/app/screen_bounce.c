@@ -69,6 +69,6 @@ void bounce_key(u32 bit)
         u8 name[9];
 
         bn_default_name(name);
-        edit_name(6u, name);
+        edit_name(6u, name, 1);
     }
 }

@@ -366,7 +366,7 @@ int c_key(void *self, void *ev)
         menu_row = 0;
         return ORIG_KEY(self, ev);
     }
-    if (bit == KEY_SELR) {
+    if (bit == KEY_SELR && state != S_NAME) {
         bit = KEY_OK;
     }
     if (bit == KEY_VPRESS && state != S_NAME) {
