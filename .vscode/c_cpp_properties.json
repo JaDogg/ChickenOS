@@ -1,0 +1,27 @@
+{
+  "configurations": [
+    {
+      "name": "Chicken OS",
+      "includePath": [
+        "${workspaceFolder}/src",
+        "${workspaceFolder}/src/core",
+        "${workspaceFolder}/src/ui",
+        "${workspaceFolder}/src/synth",
+        "${workspaceFolder}/src/app",
+        "${workspaceFolder}/src/io",
+        "${workspaceFolder}/src/vendor/enaga/include"
+      ],
+      "defines": [],
+      "compilerPath": "/usr/bin/clang",
+      "compilerArgs": [
+        "--target=arm-none-eabi",
+        "-ffreestanding",
+        "-fno-builtin"
+      ],
+      "cStandard": "gnu11",
+      "cppStandard": "gnu++17",
+      "intelliSenseMode": "linux-gcc-arm"
+    }
+  ],
+  "version": 4
+}

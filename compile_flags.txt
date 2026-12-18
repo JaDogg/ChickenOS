@@ -1,0 +1,11 @@
+--target=arm-none-eabi
+-ffreestanding
+-fno-builtin
+-std=gnu11
+-Isrc
+-Isrc/core
+-Isrc/ui
+-Isrc/synth
+-Isrc/app
+-Isrc/io
+-Isrc/vendor/enaga/include

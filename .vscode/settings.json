@@ -1,0 +1,19 @@
+{
+  "C_Cpp.default.cStandard": "gnu11",
+  "C_Cpp.default.compilerPath": "/usr/bin/clang",
+  "C_Cpp.default.intelliSenseMode": "linux-gcc-arm",
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/src",
+    "${workspaceFolder}/src/core",
+    "${workspaceFolder}/src/ui",
+    "${workspaceFolder}/src/synth",
+    "${workspaceFolder}/src/app",
+    "${workspaceFolder}/src/io",
+    "${workspaceFolder}/src/vendor/enaga/include"
+  ],
+  "C_Cpp.default.compilerArgs": [
+    "--target=arm-none-eabi",
+    "-ffreestanding",
+    "-fno-builtin"
+  ]
+}

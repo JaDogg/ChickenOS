@@ -1,0 +1,6 @@
+# Host clangd cannot drive tic6x-elf-gcc. compile_flags.txt supplies the
+# firmware include paths; arm-none-eabi is a 32-bit ELF stand-in so Mach-O
+# does not reject section(".far") / section(".data") while editing on macOS.
+CompileFlags:
+  Compiler: clang
+  CompilationDatabase: .
