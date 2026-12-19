@@ -61,7 +61,7 @@ done
 # shellcheck disable=SC2086
 "$BIN/tic6x-elf-gcc" $CFLAGS_UI $INC_VEN \
     -c -o "$BUILD/name_edit.o" "$SRC/ui/name_edit.c"
-for lmod in launcher_state screen_preset screen_kit screen_smf screen_corner screen_skip screen_bounce screen_diag launcher; do
+for lmod in launcher_state screen_preset screen_kit screen_smf screen_util screen_gen screen_corner screen_skip screen_bounce screen_diag launcher; do
   # shellcheck disable=SC2086
   "$BIN/tic6x-elf-gcc" $CFLAGS_UI $INC_VEN \
       -c -o "$BUILD/$lmod.o" "$SRC/app/$lmod.c"
@@ -80,6 +80,9 @@ done
 # shellcheck disable=SC2086
 "$BIN/tic6x-elf-gcc" $CFLAGS_UI $INC_SRC -c -o "$BUILD/smf_format.o" "$SRC/io/smf_format.c"
 "$BIN/tic6x-elf-gcc" $CFLAGS_UI $INC_SRC -c -o "$BUILD/smf_seq.o" "$SRC/io/smf_seq.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI $INC_SRC -c -o "$BUILD/smf_edit.o" "$SRC/io/smf_edit.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI $INC_SRC -c -o "$BUILD/smf_util.o" "$SRC/io/smf_util.c"
+"$BIN/tic6x-elf-gcc" $CFLAGS_UI $INC_SRC -c -o "$BUILD/smf_gen.o" "$SRC/io/smf_gen.c"
 # shellcheck disable=SC2086
 "$BIN/tic6x-elf-gcc" $CFLAGS_UI $INC_VEN -c -o "$BUILD/preset_file.o" "$SRC/io/preset_file.c"
 # shellcheck disable=SC2086
@@ -94,10 +97,10 @@ done
 OBJS="$BUILD/stubs.o \
     $BUILD/str.o $BUILD/ui_gfx.o $BUILD/ui_pics.o $BUILD/synth_factory_presets.o $BUILD/ui_list.o $BUILD/ui_synth.o $BUILD/ui_style.o $BUILD/ui_icons.o $BUILD/ui_synth_tab.o $BUILD/ui_pic.o $BUILD/ui_pic_env.o $BUILD/ui_pic_filter.o $BUILD/ui_pic_lfomix.o \
     $BUILD/launcher_state.o $BUILD/name_edit.o $BUILD/screen_preset.o $BUILD/screen_kit.o \
-    $BUILD/screen_smf.o $BUILD/screen_corner.o $BUILD/screen_skip.o $BUILD/screen_bounce.o \
+    $BUILD/screen_smf.o $BUILD/screen_util.o $BUILD/screen_gen.o $BUILD/screen_corner.o $BUILD/screen_skip.o $BUILD/screen_bounce.o \
     $BUILD/screen_diag.o $BUILD/launcher.o $BUILD/synth_config.o $BUILD/synth_voice.o \
     $BUILD/synth_vector.o $BUILD/synth_render.o $BUILD/fx_audition.o \
-    $BUILD/smf.o $BUILD/smf_format.o $BUILD/smf_seq.o $BUILD/preset_file.o $BUILD/wav_kit.o $BUILD/skipback.o $BUILD/bounce.o $BUILD/bounce_logic.o $BUILD/bounce_stream.o $BUILD/slice.o $BUILD/slice_ui.o"
+    $BUILD/smf.o $BUILD/smf_format.o $BUILD/smf_seq.o $BUILD/smf_edit.o $BUILD/smf_util.o $BUILD/smf_gen.o $BUILD/preset_file.o $BUILD/wav_kit.o $BUILD/skipback.o $BUILD/bounce.o $BUILD/bounce_logic.o $BUILD/bounce_stream.o $BUILD/slice.o $BUILD/slice_ui.o"
 for mod in oscillator filter envelope dynamics buffer; do
   # shellcheck disable=SC2086
   "$BIN/tic6x-elf-gcc" $CFLAGS -I "$VENDOR/include" -c -o "$BUILD/$mod.o" "$VENDOR/runtime/dsp/$mod.c"

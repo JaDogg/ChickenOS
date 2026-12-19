@@ -1,4 +1,4 @@
-/* EXPORT SMF UI: source pick, filename, commit, and overwrite flow. */
+/* SMF EXPORT UI: source pick, filename, commit, and overwrite flow. */
 #ifndef CHICKEN_SMF_H
 #define CHICKEN_SMF_H
 

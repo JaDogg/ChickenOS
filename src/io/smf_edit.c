@@ -1,0 +1,390 @@
+/* SMF edit: read our own exported files, trim, append, write. See smf_edit.h. */
+#include "smf_edit.h"
+
+typedef struct {
+    se_read_fn fn;
+    void *ctx;
+    unsigned char buf[128];
+    unsigned pos, len;
+} Rd;
+
+static int rd_u8(Rd *r, unsigned *v)
+{
+    if (r->pos == r->len) {
+        int got = r->fn(r->ctx, r->buf, sizeof r->buf);
+
+        if (got <= 0) {
+            return 0;
+        }
+        r->len = (unsigned)got;
+        r->pos = 0;
+    }
+    *v = r->buf[r->pos++];
+    return 1;
+}
+
+static int rd_be(Rd *r, unsigned nbytes, unsigned *v)
+{
+    unsigned i, b;
+
+    *v = 0;
+    for (i = 0; i < nbytes; i++) {
+        if (!rd_u8(r, &b)) {
+            return 0;
+        }
+        *v = (*v << 8) | b;
+    }
+    return 1;
+}
+
+static int rd_vlq(Rd *r, unsigned *v)
+{
+    unsigned i, b;
+
+    *v = 0;
+    for (i = 0; i < 4u; i++) {
+        if (!rd_u8(r, &b)) {
+            return 0;
+        }
+        *v = (*v << 7) | (b & 0x7Fu);
+        if (!(b & 0x80u)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+const char *se_err_text(int err)
+{
+    switch (err) {
+    case SE_OK: return "OK";
+    case SE_NOT_SMF: return "NOT A MIDI FILE";
+    case SE_FORMAT: return "NOT FORMAT 1";
+    case SE_DIVISION: return "NOT 72 TICKS";
+    case SE_TRACKS: return "UNSUPPORTED TRACKS";
+    case SE_META: return "UNSUPPORTED META";
+    case SE_EVENT: return "UNSUPPORTED EVENT";
+    case SE_TIMESIG: return "NOT 4/4";
+    case SE_TOO_BIG: return "TOO MANY NOTES";
+    case SE_EMPTY: return "NO NOTES";
+    case SE_MIXED: return "TRACKS DIFFER";
+    case SE_TEMPO: return "TEMPO DIFFERS";
+    default: return "FILE ERROR";
+    }
+}
+
+/* Conductor: tempo and 4/4 at delta 0, then end of track. Nothing else. */
+static int read_conductor(Rd *r, unsigned size, unsigned *tempo_x10)
+{
+    unsigned seen = 0, used = 0;
+
+    while (used < size) {
+        unsigned delta, ff, kind, len, i, b, v = 0;
+
+        if (!rd_vlq(r, &delta) || !rd_u8(r, &ff) || !rd_u8(r, &kind) || !rd_u8(r, &len)) {
+            return SE_NOT_SMF;
+        }
+        used += 4u + len + (delta > 0x7Fu ? 1u : 0u) + (delta > 0x3FFFu ? 1u : 0u);
+        if (ff != 0xFFu || delta != 0u) {
+            return SE_META;
+        }
+        if (kind == 0x51u && len == 3u && !(seen & 1u)) {
+            for (i = 0; i < 3u; i++) {
+                if (!rd_u8(r, &b)) {
+                    return SE_NOT_SMF;
+                }
+                v = (v << 8) | b;
+            }
+            if (v == 0u) {
+                return SE_META;
+            }
+            *tempo_x10 = 600000000u / v;
+            seen |= 1u;
+        } else if (kind == 0x58u && len == 4u && !(seen & 2u)) {
+            unsigned t[4];
+
+            for (i = 0; i < 4u; i++) {
+                if (!rd_u8(r, &t[i])) {
+                    return SE_NOT_SMF;
+                }
+            }
+            if (t[0] != 4u || t[1] != 2u) {
+                return SE_TIMESIG;
+            }
+            seen |= 2u;
+        } else if (kind == 0x2Fu && len == 0u) {
+            return seen == 3u ? SE_OK : SE_META;
+        } else {
+            return SE_META;
+        }
+    }
+    return SE_META;
+}
+
+/* One note track. Returns the track id (0 drum, 1 inst) in *track, events appended at base. */
+static int read_notes(Rd *r, unsigned size, SeSong *s, unsigned base, unsigned *track,
+                      unsigned *end)
+{
+    unsigned delta, ff, kind, len, i, b, tick = 0, used = 0;
+    unsigned char name[4];
+
+    if (!rd_vlq(r, &delta) || !rd_u8(r, &ff) || !rd_u8(r, &kind) || !rd_u8(r, &len)) {
+        return SE_NOT_SMF;
+    }
+    if (delta != 0u || ff != 0xFFu || kind != 0x03u || len != 4u) {
+        return SE_TRACKS;
+    }
+    for (i = 0; i < 4u; i++) {
+        if (!rd_u8(r, &b)) {
+            return SE_NOT_SMF;
+        }
+        name[i] = (unsigned char)b;
+    }
+    if (name[0] == 'd' && name[1] == 'r' && name[2] == 'u' && name[3] == 'm') {
+        *track = 0u;
+    } else if (name[0] == 'i' && name[1] == 'n' && name[2] == 's' && name[3] == 't') {
+        *track = 1u;
+    } else {
+        return SE_TRACKS;
+    }
+    used = 8u;
+    for (;;) {
+        unsigned status, d1, d2, dl;
+
+        if (used >= size) {
+            return SE_NOT_SMF;
+        }
+        if (!rd_vlq(r, &delta) || !rd_u8(r, &status)) {
+            return SE_NOT_SMF;
+        }
+        dl = 1u + (delta > 0x7Fu ? 1u : 0u) + (delta > 0x3FFFu ? 1u : 0u);
+        tick += delta;
+        if (status == 0xFFu) {
+            if (!rd_u8(r, &kind) || !rd_u8(r, &len)) {
+                return SE_NOT_SMF;
+            }
+            if (kind == 0x2Fu && len == 0u) {
+                *end = tick;
+                return SE_OK;
+            }
+            return SE_META;
+        }
+        if (status != ((*track ? 0x90u : 0x99u)) && status != (*track ? 0x80u : 0x89u)) {
+            return SE_EVENT;
+        }
+        if (!rd_u8(r, &d1) || !rd_u8(r, &d2) || d1 > 0x7Fu || d2 > 0x7Fu) {
+            return SE_NOT_SMF;
+        }
+        used += dl + 3u;
+        if (s->n >= SE_MAX) {
+            return SE_TOO_BIG;
+        }
+        s->ev[s->n].tick = base + tick;
+        s->ev[s->n].kind = (unsigned char)((status & 0xF0u) == 0x90u && d2 ? 1u : 0u);
+        s->ev[s->n].pitch = (unsigned char)d1;
+        s->ev[s->n].vel = (unsigned char)d2;
+        s->ev[s->n].track = (unsigned char)*track;
+        s->n++;
+    }
+}
+
+/* Parse one file, adding its events shifted by base. Fills the file's own tempo, mask, end. */
+static int parse(SeSong *s, Rd *r, unsigned base, unsigned *tempo, unsigned *mask,
+                 unsigned *file_end)
+{
+    unsigned magic, len, fmt, ntrks, div, t, rc;
+    unsigned seen = 0;
+
+    *mask = 0;
+    *file_end = 0;
+    if (!rd_be(r, 4, &magic) || magic != 0x4D546864u || !rd_be(r, 4, &len) || len != 6u) {
+        return SE_NOT_SMF;
+    }
+    if (!rd_be(r, 2, &fmt) || !rd_be(r, 2, &ntrks) || !rd_be(r, 2, &div)) {
+        return SE_NOT_SMF;
+    }
+    if (fmt != 1u) {
+        return SE_FORMAT;
+    }
+    if (div != 72u) {
+        return SE_DIVISION;
+    }
+    if (ntrks < 2u || ntrks > 3u) {
+        return SE_TRACKS;
+    }
+    for (t = 0; t < ntrks; t++) {
+        unsigned size, trk, end = 0;
+
+        if (!rd_be(r, 4, &magic) || magic != 0x4D54726Bu || !rd_be(r, 4, &size)) {
+            return SE_NOT_SMF;
+        }
+        if (t == 0u) {
+            rc = read_conductor(r, size, tempo);
+        } else {
+            rc = read_notes(r, size, s, base, &trk, &end);
+            if (rc == SE_OK) {
+                if (seen & (1u << trk)) {
+                    return SE_TRACKS;
+                }
+                seen |= 1u << trk;
+                if (end > *file_end) {
+                    *file_end = end;
+                }
+            }
+        }
+        if (rc != SE_OK) {
+            return rc;
+        }
+    }
+    *mask = seen;
+    return seen ? SE_OK : SE_TRACKS;
+}
+
+static unsigned round_up_bar(unsigned t)
+{
+    return ((t + SE_BAR - 1u) / SE_BAR) * SE_BAR;
+}
+
+int se_load(SeSong *s, se_read_fn rd, void *ctx)
+{
+    Rd r;
+    unsigned tempo = 0, mask = 0, end = 0;
+    int rc;
+
+    r.fn = rd;
+    r.ctx = ctx;
+    r.pos = r.len = 0;
+    s->n = s->end = s->tempo_x10 = s->mask = 0;
+    rc = parse(s, &r, 0, &tempo, &mask, &end);
+    if (rc != SE_OK) {
+        s->n = 0;
+        return rc;
+    }
+    if (s->n == 0u) {
+        return SE_EMPTY;
+    }
+    s->end = end;
+    s->tempo_x10 = tempo;
+    s->mask = mask;
+    return SE_OK;
+}
+
+int se_append(SeSong *s, se_read_fn rd, void *ctx)
+{
+    Rd r;
+    unsigned tempo = 0, mask = 0, end = 0, was = s->n, base = round_up_bar(s->end);
+    int rc;
+
+    r.fn = rd;
+    r.ctx = ctx;
+    r.pos = r.len = 0;
+    rc = parse(s, &r, base, &tempo, &mask, &end);
+    if (rc == SE_OK && s->n == was) {
+        rc = SE_EMPTY;
+    }
+    if (rc == SE_OK && mask != s->mask) {
+        rc = SE_MIXED;
+    }
+    if (rc == SE_OK && tempo != s->tempo_x10) {
+        rc = SE_TEMPO;
+    }
+    if (rc != SE_OK) {
+        s->n = was;
+        return rc;
+    }
+    s->end = base + end;
+    return SE_OK;
+}
+
+int se_trim(SeSong *s)
+{
+    unsigned i, first = 0xFFFFFFFFu, last = 0, start, stop;
+
+    for (i = 0; i < s->n; i++) {
+        if (s->ev[i].kind && s->ev[i].tick < first) {
+            first = s->ev[i].tick;
+        }
+        if (s->ev[i].tick > last) {
+            last = s->ev[i].tick;
+        }
+    }
+    if (first == 0xFFFFFFFFu) {
+        return SE_EMPTY;
+    }
+    start = (first / SE_BAR) * SE_BAR;
+    stop = round_up_bar(last);
+    if (stop <= start) {
+        stop = start + SE_BAR;
+    }
+    for (i = 0; i < s->n; i++) {
+        s->ev[i].tick -= start;
+    }
+    s->end = stop - start;
+    return SE_OK;
+}
+
+/* --- write --- */
+
+typedef struct {
+    const SeSong *s;
+    unsigned track, idx, tick;
+} Cur;
+
+static unsigned at_tick(const void *vctx, unsigned track, unsigned tick, SmfEvent *out)
+{
+    Cur *c = (Cur *)vctx;
+    const SeSong *s = c->s;
+    unsigned n = 0, i;
+
+    if (c->track != track || tick < c->tick) { /* new track, or the second pass */
+        c->track = track;
+        c->idx = 0;
+    }
+    c->tick = tick;
+    i = c->idx;
+    while (i < s->n && (s->ev[i].track < track || (s->ev[i].track == track && s->ev[i].tick < tick))) {
+        i++;
+    }
+    c->idx = i;
+    while (i < s->n && s->ev[i].track == track && s->ev[i].tick == tick && n < SMF_TICK_MAX) {
+        out[n].tick = tick;
+        out[n].kind = s->ev[i].kind;
+        out[n].pitch = s->ev[i].pitch;
+        out[n].vel = s->ev[i].vel;
+        out[n].track = track;
+        n++;
+        i++;
+    }
+    return n;
+}
+
+static void sort_events(SeSong *s)
+{
+    unsigned i, j;
+
+    for (i = 1; i < s->n; i++) {
+        SeEv e = s->ev[i];
+
+        for (j = i; j > 0u; j--) {
+            const SeEv *p = &s->ev[j - 1u];
+
+            if (p->track < e.track || (p->track == e.track && p->tick <= e.tick)) {
+                break;
+            }
+            s->ev[j] = *p;
+        }
+        s->ev[j] = e;
+    }
+}
+
+int se_write(const SeSong *s, unsigned char *buf, unsigned cap, smf_sink sink, void *kctx)
+{
+    Cur c;
+
+    sort_events((SeSong *)s);
+    c.s = s;
+    c.track = 0xFFu;
+    c.idx = c.tick = 0;
+    return smf_stream(at_tick, &c, s->end, 1u, s->tempo_x10, s->mask, buf, cap, sink, kctx)
+               ? SE_IO : SE_OK;
+}

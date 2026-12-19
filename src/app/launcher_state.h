@@ -24,13 +24,13 @@
 #define KEY_CANCEL 33u
 #define ENC_VALUE 4
 
-#define CHICKEN_BUILD "R36"
+#define CHICKEN_BUILD "R37"
 
 enum {
     S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG,
-    S_RES9, S_WAV, S_CORNER, S_SKIP, S_SLICE, S_BOUNCE
+    S_RES9, S_WAV, S_CORNER, S_SKIP, S_SLICE, S_BOUNCE, S_UTIL, S_GEN
 };
-enum { ROW_SYNTH = 0, ROW_SMF, ROW_KIT, ROW_SKIP, ROW_BOUNCE, ROW_INFO, ROW_LAST, MENU_N };
+enum { ROW_SYNTH = 0, ROW_SMF, ROW_UTIL, ROW_GEN, ROW_KIT, ROW_SKIP, ROW_BOUNCE, ROW_INFO, ROW_LAST, MENU_N };
 
 enum { CONFIRM_NONE = 0, CONFIRM_SAVE, CONFIRM_DELETE };
 #define EP_ROWS (UI_PRESET_COUNT + PF_SLOTS)
@@ -85,6 +85,14 @@ void kitcfg_key(u32 bit);
 void wav_key(u32 bit);
 void slice_key(u32 bit);
 void start_kit(void);
+
+void draw_util(void *canvas);
+void util_key(u32 bit);
+void util_enter(void);
+void draw_gen(void *canvas);
+void gen_key(u32 bit);
+void gen_enter(void);
+void gen_value(int delta);
 
 void draw_smf(void *canvas);
 void smf_key(u32 bit);

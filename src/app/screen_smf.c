@@ -1,4 +1,4 @@
-/* EXPORT SMF screen. */
+/* SMF EXPORT screen. */
 #include "launcher_state.h"
 #include "name_edit.h"
 
@@ -17,7 +17,7 @@ void draw_smf(void *canvas)
     u8 icon;
     const char *st;
 
-    ui_chrome(canvas, launcher_text, "EXPORT SMF", "OK NAME");
+    ui_chrome(canvas, launcher_text, "SMF EXPORT", "OK NAME");
     if (smf_src_kind != 0xFFu) {
         ui_text(launcher_text,canvas, "PROJECT SEQUENCE", 4, 18, G_DIM);
         line[0] = 0;

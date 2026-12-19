@@ -5,6 +5,7 @@
 #include "macro_synth.h"
 #include "preset_file.h"
 #include "smf.h"
+#include "smf_util.h"
 #include "skipback.h"
 #include "bounce.h"
 #include "ui_gfx.h"
@@ -89,6 +90,8 @@ static void ensure_bound(void)
 {
     if (name_owner == 1u) {
         bind(smf_name_base, &smf_name_cursor);
+    } else if (name_owner == 8u) {
+        bind(su_name, &su_ncur);
     } else if (name_owner == 2u || name_owner == 0u) {
         bind(ms_render.name_base, &ms_render.name_cursor);
     } else if (ne_buf != pr_name) {
@@ -202,7 +205,7 @@ static void grid_move(u32 bit)
 
 static const char *owner_hint(void)
 {
-    return name_owner == 1u ? "OK EXPORT" : name_owner == 5u ? "OK SAVE"
+    return name_owner == 1u ? "OK EXPORT" : name_owner == 5u || name_owner == 8u ? "OK SAVE"
          : name_owner == 6u ? "OK BOUNCE" : name_owner >= 2u ? "OK DONE" : "OK RENDER";
 }
 
@@ -238,7 +241,7 @@ void name_draw(void *canvas)
         }
     }
     if (name_owner < 3u || name_owner >= 5u) {
-        ui_text(launcher_text, canvas, name_owner == 1u ? ".mid" : (name_owner == 2u ? ".stk" : ".wav"),
+        ui_text(launcher_text, canvas, name_owner == 1u || name_owner == 8u ? ".mid" : (name_owner == 2u ? ".stk" : ".wav"),
                 8 + 8 * 14 - 26, 32, G_DIM);
     }
     for (r = 0; r < GK_ROWS; r++) {
@@ -278,6 +281,14 @@ void name_knob(int encoder, int delta)
 
 static void name_finish(u32 bit)
 {
+    if (name_owner == 8u) {
+        if (bit == KEY_OK) {
+            state = su_commit() == 1 ? S_ASK : su_back;
+        } else if (bit == KEY_CANCEL) {
+            state = su_back;
+        }
+        return;
+    }
     if (name_owner == 1u) {
         if (bit == KEY_OK) {
             state = smf_commit() == 1 ? S_ASK : S_SMF;

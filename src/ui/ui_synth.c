@@ -321,6 +321,8 @@ void ui_synth_value_turn(int delta)
         } else {
             kitcfg_key(next);
         }
+    } else if (state == S_BOUNCE) {
+        bounce_key(more);
     } else if (state == S_CORNER) {
         ct_key(ct_row == 0u || ct_row == 2u ? more : next);
     } else if (state == S_SYNTH) {

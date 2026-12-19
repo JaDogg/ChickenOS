@@ -10,6 +10,7 @@
 #include "skipback.h"
 #include "slice_ui.h"
 #include "smf.h"
+#include "smf_util.h"
 #include "ui_gfx.h"
 #include "ui_icons.h"
 #include "ui_layout.h"
@@ -87,7 +88,9 @@ static void draw_menu(void *canvas)
 {
     static const struct { u8 icon; const char *name, *d1, *d2; } MENU[MENU_N] = {
         {ICON_SYNTH, "SYNTH",       "vector synth",       "render to WAV"},
-        {ICON_MIDI,  "EXPORT SMF",  "track + scene",      "to Pool/SMF .mid"},
+        {ICON_MIDI,  "SMF EXPORT",  "track + scene",      "to Pool/SMF .mid"},
+        {ICON_MIDI,  "SMF UTIL",    "trim / append",      "Pool/SMF .mid files"},
+        {ICON_MIDI,  "SMF GEN",     "chords bass melody", "makes a new .mid part"},
         {ICON_SYNTH, "STK KIT",     "synth/WAV to scale", "to Pool/Kit .stk"},
         {ICON_SYNTH, "SKIPBACK",    "keep last 16 s",     "to Pool/Audio .wav"},
         {ICON_SYNTH, "BOUNCE",      "clip or scene",      "to Pool/Audio .wav"},
@@ -138,9 +141,9 @@ void draw_ask(void *canvas)
     gfx_rect(9, 31, 110, 54, G_FRAME);
     ui_icon(ICON_WARN, 14, 36, G_HI);
     ui_text(launcher_text, canvas, "OVERWRITE?", 26, 34, G_HI);
-    if (name_owner == 1u) {
+    if (name_owner == 1u || name_owner == 8u) {
         line[0] = 0;
-        str_append_lim(line, (const char *)smf_name_base, LINE_END);
+        str_append_lim(line, name_owner == 8u ? (const char *)su_name : (const char *)smf_name_base, LINE_END);
         str_append_lim(line, ".mid", LINE_END);
         file = line;
     } else {
@@ -161,6 +164,16 @@ void draw_ask(void *canvas)
 
 void ask_key(u32 bit)
 {
+    if (name_owner == 8u) {
+        if (bit == KEY_OK) {
+            su_overwrite_yes();
+            state = su_back;
+        } else if (bit == KEY_CLR) {
+            su_overwrite_no();
+            state = S_NAME;
+        }
+        return;
+    }
     if (name_owner == 1u) {
         if (bit == KEY_OK) {
             smf_overwrite_yes();
@@ -233,6 +246,10 @@ void menu_key(u32 bit)
             smf_init();
             smf_pick_init();
             state = S_SMF;
+        } else if (menu_row == ROW_UTIL) {
+            util_enter();
+        } else if (menu_row == ROW_GEN) {
+            gen_enter();
         } else if (menu_row == ROW_KIT) {
             kitcfg_enter();
         } else if (menu_row == ROW_SKIP) {
@@ -277,6 +294,10 @@ int c_draw(void *self, void *canvas)
         }
     } else if (state == S_SMF) {
         draw_smf(canvas);
+    } else if (state == S_UTIL) {
+        draw_util(canvas);
+    } else if (state == S_GEN) {
+        draw_gen(canvas);
     } else if (state == S_NAME) {
         name_draw(canvas);
     } else if (state == S_ASK) {
@@ -405,6 +426,14 @@ int c_key(void *self, void *ev)
         smf_key(bit);
         return 0;
     }
+    if (state == S_GEN) {
+        gen_key(bit);
+        return 0;
+    }
+    if (state == S_UTIL) {
+        util_key(bit);
+        return 0;
+    }
     if (state == S_KIT) {
         if (bit == KEY_CLR) {
             if (ms_render.state == MS_R_RENDERING) {
@@ -470,6 +499,10 @@ int c_knob(void *self, int encoder, int delta)
     }
     if (state == S_SLICE && delta != 0) {
         sui_knob(encoder, delta, func_held);
+        return 0;
+    }
+    if (state == S_GEN && encoder == ENC_VALUE && delta != 0) {
+        gen_value(delta);
         return 0;
     }
     if (encoder == ENC_VALUE && delta != 0) {
