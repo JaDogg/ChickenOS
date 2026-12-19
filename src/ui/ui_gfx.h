@@ -3,6 +3,7 @@
 #define UI_GFX_H
 
 #include "core/types.h"
+#include "core/stock.h"
 
 static inline int ui_iclamp(int v, int lo, int hi)
 {
@@ -19,7 +20,7 @@ static inline int ui_iclamp(int v, int lo, int hi)
 extern u8 ui_fb[8192];
 #define GFX_FB ui_fb
 #else
-#define GFX_FB ((volatile u8 *)0xC14B8400u)
+#define GFX_FB ((volatile u8 *)GFX_FB_ADDR)
 #endif
 
 void gfx_px(int x, int y, u8 g);

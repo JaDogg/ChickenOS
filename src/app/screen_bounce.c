@@ -1,5 +1,6 @@
 /* BOUNCE to WAV screen. */
 #include "launcher_state.h"
+#include "core/stock.h"
 #include "name_edit.h"
 
 #include "bounce.h"
@@ -11,7 +12,7 @@
 #include "ui_list.h"
 #include "ui_style.h"
 
-static u8 bn_row __attribute__((section(".data")));
+static u8 bn_row SEC_DATA;
 
 void draw_bounce(void *canvas)
 {

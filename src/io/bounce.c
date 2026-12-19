@@ -8,34 +8,21 @@
 #include "skipback.h"
 #include "smf.h"
 
-#define DATA __attribute__((section(".data")))
-#define REG32(a) (*(volatile u32 *)(a))
 
-#define SCENE_PLAY ((void (*)(int, int))0xC15728E8u)
-#define STOP_ALL ((void (*)(int))0xC15713A0u)
-#define SET_MUTE ((void (*)(int, int))0xC154D4A0u)
-#define SCENE_TICKS REG32(0xC1500CD0u)
-#define CURSOR_TRACK REG32(0xC1503808u)
-#define CURSOR_SCENE REG32(0xC150380Cu)
-#define TRACK_TYPE ((const volatile u32 *)0xC16ED768u)
-#define METRONOME REG32(0xC14FACB0u)
-#define CLIP_REC 0xC143A6E8u
-#define LOOP_CLIP 0xC13DAF08u /* [START][END] frames per track and scene */
-#define CLOCK_MS REG32(0xC16F3EE4u)
 #define START_TIMEOUT_MS 3000u
 #define CHUNK_FRAMES 2048u /* 8 KiB a write, as the skipback save */
 #define CHUNKS_PER_DRAW 4u
 #define BUF ((unsigned *)(void *)obuf)
 extern unsigned short obuf[4096];
 
-unsigned char bn_clip DATA = 1u;
-unsigned char bn_len_clip DATA;
-unsigned char bn_tails DATA = 1u;
-static u8 bn_phase DATA;
-static const char *bn_msg DATA;
-static u32 began DATA;
-static Bs stream DATA;
-static BlSaved saved DATA;
+unsigned char bn_clip SEC_DATA = 1u;
+unsigned char bn_len_clip SEC_DATA;
+unsigned char bn_tails SEC_DATA = 1u;
+static u8 bn_phase SEC_DATA;
+static const char *bn_msg SEC_DATA;
+static u32 began SEC_DATA;
+static Bs stream SEC_DATA;
+static BlSaved saved SEC_DATA;
 
 /* mute byte of a track: per-type block, 52 bytes a track */
 static volatile u8 *mute_byte(u32 t)
@@ -43,11 +30,11 @@ static volatile u8 *mute_byte(u32 t)
     u32 base;
 
     switch (TRACK_TYPE[t]) {
-    case 1u: base = 0xC14F7BA8u; break; /* LOOP */
-    case 2u: base = 0xC14F7FB8u; break; /* SHOT */
-    case 3u: base = 0xC14F79A0u; break; /* INST */
-    case 4u: base = 0xC14F7798u; break; /* DRUM */
-    case 5u: base = 0xC14F7DB0u; break; /* MIDI */
+    case 1u: base = MUTE_LOOP; break; /* LOOP */
+    case 2u: base = MUTE_SHOT; break; /* SHOT */
+    case 3u: base = MUTE_INST; break; /* INST */
+    case 4u: base = MUTE_DRUM; break; /* DRUM */
+    case 5u: base = MUTE_MIDI; break; /* MIDI */
     default: return 0;
     }
     return (volatile u8 *)(base + 52u * t);
@@ -98,7 +85,7 @@ static u32 clip_ticks(void)
     if (type < 2u || type > 4u) {
         return 0u; /* LEN x NOTE is for SHOT, INST and DRUM */
     }
-    r = (const volatile u8 *)(CLIP_REC + 140u * t + 1400u * s);
+    r = (const volatile u8 *)(CLIP_REC_ADDR + 140u * t + 1400u * s);
     return bl_clip_ticks(r[2], r[4]);
 }
 

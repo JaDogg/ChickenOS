@@ -91,15 +91,20 @@ static unsigned wrap(unsigned v, int d, unsigned n)
     return (v + (unsigned)(d > 0 ? 1 : (int)n - 1)) % n;
 }
 
-static unsigned step(unsigned v, int d, unsigned lo, unsigned hi)
+static unsigned stepn(unsigned v, int d, unsigned lo, unsigned hi, unsigned by)
 {
     if (d > 0) {
-        return v < hi ? v + 1u : hi;
+        return hi - v > by ? v + by : hi;
     }
-    return v > lo ? v - 1u : lo;
+    return v - lo > by ? v - by : lo;
 }
 
-static void change(int d)
+static unsigned step(unsigned v, int d, unsigned lo, unsigned hi)
+{
+    return stepn(v, d, lo, hi, 1u);
+}
+
+static void change_by(int d, unsigned by)
 {
     switch (field) {
     case F_PART: cfg.part = (u8)wrap(cfg.part, d, GP_N); cfg.style = 0; break;
@@ -119,8 +124,13 @@ static void change(int d)
     case F_VEL: cfg.hum_vel = (u8)step(cfg.hum_vel, d, 0u, 10u); break;
     case F_TIME: cfg.hum_time = (u8)step(cfg.hum_time, d, 0u, 10u); break;
     case F_GATE: cfg.hum_gate = (u8)step(cfg.hum_gate, d, 0u, 10u); break;
-    default: cfg.seed = (u16)step(cfg.seed, d, 1u, 999u); break;
+    default: cfg.seed = (u16)stepn(cfg.seed, d, 1u, 65535u, by); break;
     }
+}
+
+static void change(int d)
+{
+    change_by(d, 1u);
 }
 
 /* VALUE knob changes the selected field, same as LEFT / RIGHT. */
@@ -132,7 +142,7 @@ void gen_value(int delta)
         n = 8;
     }
     while (n-- > 0) {
-        change(delta < 0 ? -1 : 1);
+        change_by(delta < 0 ? -1 : 1, 10u);
     }
 }
 

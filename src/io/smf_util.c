@@ -4,32 +4,23 @@
 #include "smf_gen.h"
 #include "core/stock.h"
 #include "core/str.h"
+#include "file_browse.h"
 
-#define MODE_APPEND 0x32u
-#define FI_ATTR 8u
-#define FI_NAME 22u
-#define AM_HID_SYS 0x06u
-#define AM_DIR 0x10u
-#define MAX_ENT 24u
-#define NAME_CAP 16u
+#define TOP "SmplTrek/Pool"
 #define DIR "SmplTrek/Pool/SMF/"
-#define SMF_RAM __attribute__((section(".smfdata")))
 
 /* loaded RAM (.bigdata is zero-filled on load; .smfdata is junk until first use) */
-static SeSong song __attribute__((section(".bigdata"))) = {{{0}}, 0, 0, 0, 0};
+static SeSong song SEC_BIG = {{{0}}, 0, 0, 0, 0};
 
-static char ent[MAX_ENT][NAME_CAP] SMF_RAM;
-static unsigned char dir_obj[128] SMF_RAM __attribute__((aligned(8)));
-static unsigned char info[320] SMF_RAM __attribute__((aligned(8)));
-static unsigned char filebuf[512] SMF_RAM;
-static char path_tmp[40] SMF_RAM;
-static char path_dst[40] SMF_RAM;
-static u32 count SMF_RAM, cursor SMF_RAM;
-static u8 mode SMF_RAM, picked SMF_RAM, asking SMF_RAM, ready SMF_RAM;
+static FileBrowse su_fb SEC_SMF;
+static unsigned char filebuf[512] SEC_SMF;
+static char path_tmp[40] SEC_SMF;
+static char path_dst[40] SEC_SMF;
+static u8 mode SEC_SMF, picked SEC_SMF, asking SEC_SMF, ready SEC_SMF;
 
-u8 su_name[9] SMF_RAM;
-u8 su_ncur SMF_RAM;
-char su_status[24] SMF_RAM;
+u8 su_name[9] SEC_SMF;
+u8 su_ncur SEC_SMF;
+char su_status[24] SEC_SMF;
 
 static void set_status(const char *s)
 {
@@ -41,94 +32,27 @@ static void set_status(const char *s)
     *d = 0;
 }
 
-unsigned su_count(void) { return count; }
-unsigned su_cursor(void) { return cursor; }
-const char *su_name_at(unsigned i) { return i < count ? ent[i] : ""; }
+unsigned su_count(void) { return su_fb.count; }
+unsigned su_cursor(void) { return su_fb.cursor; }
+const char *su_name_at(unsigned i) { return i < su_fb.count ? su_fb.ent[i] : ""; }
 u8 su_picked(void) { return picked; }
-
-static u8 up(u8 c) { return (c >= 'a' && c <= 'z') ? (u8)(c - 32) : c; }
-
-static int is_mid(const char *s)
-{
-    u32 n = str_len(s);
-
-    return n > 4u && s[n - 4u] == '.' && up((u8)s[n - 3u]) == 'M' &&
-           up((u8)s[n - 2u]) == 'I' && up((u8)s[n - 1u]) == 'D';
-}
-
-static int before(const char *a, const char *b)
-{
-    while (*a && up((u8)*a) == up((u8)*b)) {
-        a++;
-        b++;
-    }
-    return up((u8)*a) < up((u8)*b);
-}
-
-static void add(const char *name)
-{
-    u32 i, j;
-
-    if (count >= MAX_ENT) {
-        set_status("LIST FULL");
-        return;
-    }
-    if (str_len(name) >= NAME_CAP) {
-        return;
-    }
-    for (i = 0; i < count && before(ent[i], name); i++) {
-    }
-    for (j = count; j > i; j--) {
-        ui_str_copy(ent[j], ent[j - 1u]);
-    }
-    ui_str_copy(ent[i], name);
-    count++;
-}
 
 void su_begin(u8 m)
 {
-    u32 k;
-
     mode = m;
     picked = 0;
     ready = 0;
     asking = 0;
-    count = 0;
-    cursor = 0;
     song.n = 0;
     set_status("");
-    if (F_OPENDIR(dir_obj, "SmplTrek/Pool/SMF") != 0u) {
-        set_status("NO SMF FOLDER");
-        return;
-    }
-    for (k = 0; k < 256u; k++) {
-        const char *name = (const char *)info + FI_NAME;
-
-        info[FI_NAME] = 0;
-        if (F_READDIR(dir_obj, info) != 0u || !name[0]) {
-            break;
-        }
-        if (name[0] != '.' && !(info[FI_ATTR] & (AM_HID_SYS | AM_DIR)) && is_mid(name)) {
-            add(name);
-        }
-    }
-    (void)F_CLOSEDIR(dir_obj);
-    if (!count && !su_status[0]) {
-        set_status("NO MID FILES");
+    fb_open(&su_fb, TOP, "SmplTrek/Pool/SMF", ".MID");
+    if (!su_fb.count) {
+        set_status(su_fb.status[0] ? su_fb.status : "NO MID FILES");
     }
 }
 
-void su_move(int d)
-{
-    if (!count) {
-        return;
-    }
-    if (d < 0) {
-        cursor = cursor ? cursor - 1u : count - 1u;
-    } else {
-        cursor = cursor + 1u < count ? cursor + 1u : 0u;
-    }
-}
+void su_move(int d) { fb_move(&su_fb, d); }
+int su_up(void) { return fb_back(&su_fb); }
 
 static int from_file(void *fil, unsigned char *dst, unsigned n)
 {
@@ -142,13 +66,10 @@ static int from_file(void *fil, unsigned char *dst, unsigned n)
 
 static int run_pick(void)
 {
-    char path[40];
     void *fil;
     int rc;
 
-    path[0] = 0;
-    str_path_join(path, DIR, ent[cursor]);
-    fil = FILE_OPEN(path, 1u);
+    fil = FILE_OPEN(su_fb.path, FS_MODE_READ);
     if (!fil) {
         return SE_IO;
     }
@@ -165,7 +86,8 @@ int su_pick(void)
 {
     int rc;
 
-    if (!count) {
+    if (!fb_enter(&su_fb)) {
+        set_status("");
         return 0;
     }
     rc = run_pick();
@@ -204,12 +126,20 @@ void su_name_gen(const char *part, unsigned seed)
 {
     u32 i = 0;
 
-    while (i < 6u && part[i]) {
+    while (i < 3u && part[i]) {
         su_name[i] = (u8)part[i];
         i++;
     }
-    su_name[i++] = (u8)('0' + (seed / 10u) % 10u);
-    su_name[i++] = (u8)('0' + seed % 10u);
+    {
+        unsigned d = 10000u;
+
+        while (d > 1u && seed / d == 0u) {  /* no leading zeros, at least one digit */
+            d /= 10u;
+        }
+        for (; d; d /= 10u) {
+            su_name[i++] = (u8)('0' + (seed / d) % 10u);
+        }
+    }
     while (i < 8u) {
         su_name[i++] = '_';
     }
@@ -217,10 +147,32 @@ void su_name_gen(const char *part, unsigned seed)
     su_ncur = 0;
 }
 
+int su_shift(int semis, int ticks)
+{
+    int rc = se_shift(&song, semis, ticks);
+
+    set_status(rc == SE_OK ? "" : se_err_text(rc));
+    return rc != SE_OK;
+}
+
+void su_flip(int horizontal)
+{
+    if (horizontal) {
+        se_flip_h(&song);
+    } else {
+        se_flip_v(&song);
+    }
+}
+
+void su_humanise(unsigned vel, unsigned time, unsigned gate, unsigned seed)
+{
+    se_humanise(&song, vel, time, gate, seed);
+}
+
 void su_name_default(void)
 {
     u32 i;
-    const char *src = ent[cursor];
+    const char *src = su_fb.ent[su_fb.cursor];
 
     /* source stem, last char replaced by T (trim) or A (append) */
     for (i = 0; i < 8u; i++) {
@@ -234,7 +186,7 @@ void su_name_default(void)
     while (i < 8u) {
         su_name[i++] = '_';
     }
-    su_name[7] = (u8)(mode == SU_TRIM ? 'T' : 'A');
+    su_name[7] = (u8)(mode == SU_TRIM ? 'T' : mode == SU_APPEND ? 'A' : mode == SU_SHIFT ? 'S' : mode == SU_FLIP ? 'F' : 'H');
     su_name[8] = 0;
     su_ncur = 0;
 }
@@ -251,12 +203,12 @@ static u32 write_path(const char *path)
     void *fil;
     u32 r;
 
-    fil = FILE_OPEN(path, MODE_APPEND);
+    fil = FILE_OPEN(path, FS_MODE_APPEND);
     if (fil == 0 || FILE_CLOSE(fil) != 0u) {
         return 1u;
     }
     (void)FILE_UNLINK(path);
-    fil = FILE_OPEN(path, MODE_APPEND);
+    fil = FILE_OPEN(path, FS_MODE_APPEND);
     if (fil == 0) {
         return 1u;
     }
@@ -288,7 +240,7 @@ static int write_result(void)
 
 static u32 exists(const char *path)
 {
-    void *fil = FILE_OPEN(path, 1u);
+    void *fil = FILE_OPEN(path, FS_MODE_READ);
 
     if (!fil) {
         return 0;

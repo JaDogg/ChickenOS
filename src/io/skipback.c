@@ -9,30 +9,28 @@
 #include "smf.h"
 #include "macro_synth.h"
 
-#define MODE_APPEND 0x32u
 
 /* written like the synth render: 8 KiB from payload RAM, never straight
  * from the heap ring (a 64 KiB write from the ring is the suspect for a
  * hardware freeze) */
 #define CHUNK_BYTES 0x2000u
 #define CHUNKS_PER_DRAW 4u
-#define DATA __attribute__((section(".data")))
 
 /* the synth's staging buffer: every user fills and writes it in one call */
 extern unsigned short obuf[4096];
-static short *ring DATA;
-static render_fn orig DATA;
-static volatile u32 sbk_state DATA;
-static volatile u32 wpos DATA, filled DATA, blocks DATA;
-static Bs *volatile feed DATA; /* BOUNCE stream, in SB_STREAM */
+static short *ring SEC_DATA;
+static render_fn orig SEC_DATA;
+static volatile u32 sbk_state SEC_DATA;
+static volatile u32 wpos SEC_DATA, filled SEC_DATA, blocks SEC_DATA;
+static Bs *volatile feed SEC_DATA; /* BOUNCE stream, in SB_STREAM */
 /* SEQ_STATE: 4 = playing */
-static void *fil DATA;
-static u32 save_at DATA, save_left DATA, save_total DATA; /* bytes */
-static const char *sbk_status DATA;
+static void *fil SEC_DATA;
+static u32 save_at SEC_DATA, save_left SEC_DATA, save_total SEC_DATA; /* bytes */
+static const char *sbk_status SEC_DATA;
 #define DIR "SmplTrek/Pool/Audio/"
-static char path[sizeof(DIR) + 12] DATA = DIR; /* + 8 + ".wav" */
-static char err[] DATA = "OPEN ERR 00";
-static u8 header[44] DATA = {
+static char path[sizeof(DIR) + 12] SEC_DATA = DIR; /* + 8 + ".wav" */
+static char err[] SEC_DATA = "OPEN ERR 00";
+static u8 header[44] SEC_DATA = {
     'R','I','F','F', 0,0,0,0, 'W','A','V','E', 'f','m','t',' ', 16,0,0,0,
     1,0, 2,0, 0x80,0xBB,0,0, 0,0xEE,2,0, 4,0, 16,0, 'd','a','t','a', 0,0,0,0};
 
@@ -217,7 +215,7 @@ static int io_open(void *ctx)
 {
     (void)ctx;
     make_dirs();
-    fil = FILE_OPEN(path, MODE_APPEND);
+    fil = FILE_OPEN(path, FS_MODE_APPEND);
     return fil == 0;
 }
 
@@ -274,7 +272,7 @@ void sb_save(const unsigned char *name)
         fail("NAME EXISTS");
         return;
     }
-    fil = FILE_OPEN(path, MODE_APPEND);
+    fil = FILE_OPEN(path, FS_MODE_APPEND);
     if (fil == 0) {
         /* open hides its error code; mkdir of an existing folder shows
          * the file system's state: 8 = fine, 17 = out of memory */

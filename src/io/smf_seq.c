@@ -8,16 +8,12 @@
  *   Track names: 8 bytes per track, separate DRUM and INST tables (may be empty). */
 #include "smf_seq.h"
 #include "bounce_logic.h"
+#include "core/stock.h"
 
-#define SEQ_PTR    (*(const unsigned char *const volatile *)0xC14ECC94u)
-#define TRACK_TYPE ((const volatile unsigned *)0xC16ED768u)
-#define DRUM_NAMES ((const volatile unsigned char *)0xC1501750u)
-#define INST_NAMES ((const volatile unsigned char *)0xC15017A0u)
 #define TRACKS 10u
 #define TYPE_INST 3u
 #define TYPE_DRUM 4u
 #define UNITS 2048u
-#define CLIP_REC ((const volatile unsigned char *)0xC143A6E8u)
 
 static const unsigned char *seq_base;
 static unsigned kstride[SEQ_KINDS];
@@ -89,7 +85,7 @@ unsigned seq_scan(void)
     unsigned track;
     ntracks = 0;
     seq_base = 0;
-    if ((unsigned)base < 0xC0000000u || (unsigned)base >= 0xC8000000u || ((unsigned)base & 3u)) {
+    if ((unsigned)base < OS_RAM_BASE || (unsigned)base >= OS_RAM_END || ((unsigned)base & 3u)) {
         return 0;
     }
     seq_base = base;

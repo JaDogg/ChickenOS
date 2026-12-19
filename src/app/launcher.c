@@ -41,7 +41,7 @@ static u32 load_u32(const u8 *p)
 
 static void fresh_entry_check(void)
 {
-    u32 now = G_CLOCK_TICKS;
+    u32 now = CLOCK_MS;
 
     if (now - last_draw_tick > 600u && last_draw_tick != 0u && magic == 0x4D53524Fu) {
         if (ms_render.state == MS_R_RENDERING) {
@@ -81,7 +81,7 @@ static void ensure_init(void)
     ms_set_file_exists_fn(smf_file_exists);
     ui_synth_init();
     magic = 0x4D53524Fu;
-    CACHE_WBINV(0xC3F00000u, 0x20000u, 0x7fffu, 1);
+    CACHE_WBINV(PAYLOAD_BASE, PAYLOAD_CACHE_BYTES, CACHE_TYPE_ALL, 1);
 }
 
 static void draw_menu(void *canvas)
@@ -219,7 +219,7 @@ static void service(void)
 static void remember(void *self)
 {
     self_seen = (u32)self;
-    if (self_seen >= 0xC0000000u) {
+    if (self_seen >= OS_RAM_BASE) {
         vt_seen = *(u32 *)self;
         child_seen = *(u32 *)((u8 *)self + 8);
     }
@@ -529,7 +529,7 @@ int c_pad(void *self, int b4, int a6)
     pad_hits++;
     pad_b4 = (u32)b4;
     pad_a6 = (u32)a6;
-    if (pad_b4 >= 0xC0000000u) {
+    if (pad_b4 >= OS_RAM_BASE) {
         u32 *msg = (u32 *)pad_b4;
         u32 i;
 

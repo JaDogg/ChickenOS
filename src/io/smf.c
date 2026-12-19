@@ -5,17 +5,16 @@
 #include "core/stock.h"
 #include "core/str.h"
 
-#define MODE_APPEND 0x32u
 
-static u32 smf_magic __attribute__((section(".smfdata")));
-static unsigned char filebuf[512] __attribute__((section(".smfdata")));
+static u32 smf_magic SEC_SMF;
+static unsigned char filebuf[512] SEC_SMF;
 static char path_tmp[40];
 static char path_dst[40];
-static u8 asking __attribute__((section(".smfdata")));
+static u8 asking SEC_SMF;
 
-u8 smf_name_base[9] __attribute__((section(".smfdata")));
-u8 smf_name_cursor __attribute__((section(".smfdata")));
-char smf_status[24] __attribute__((section(".smfdata")));
+u8 smf_name_base[9] SEC_SMF;
+u8 smf_name_cursor SEC_SMF;
+char smf_status[24] SEC_SMF;
 
 static void set_status(const char *s)
 {
@@ -88,12 +87,12 @@ static u32 write_path(const char *path)
     u32 r, bpm;
 
     /* open before unlinking, so a card that opens nothing keeps the old file */
-    fil = FILE_OPEN(path, MODE_APPEND);
+    fil = FILE_OPEN(path, FS_MODE_APPEND);
     if (fil == 0 || FILE_CLOSE(fil) != 0u) {
         return 1u;
     }
     (void)FILE_UNLINK(path);
-    fil = FILE_OPEN(path, MODE_APPEND);
+    fil = FILE_OPEN(path, FS_MODE_APPEND);
     if (fil == 0) {
         return 1u;
     }
@@ -127,8 +126,8 @@ void smf_pick_init(void)
         return;
     }
     /* open on the clip under the home screen cursor */
-    k = seq_kind_of_track(*(volatile u32 *)0xC1503808u);
-    q = *(volatile u32 *)0xC150380Cu;
+    k = seq_kind_of_track(CURSOR_TRACK);
+    q = CURSOR_SCENE;
     if ((k >= SEQ_KINDS || q >= SEQ_COUNT) && !seq_first_used(&k, &q)) {
         k = 0;
         q = 0;
@@ -178,7 +177,7 @@ static int write_seq(void)
 u32 smf_file_exists(const char *path)
 {
     /* FILE_OPEN mode 1 (read, existing only): NULL when missing. UNVERIFIED on hw. */
-    void *fil = FILE_OPEN(path, 1u);
+    void *fil = FILE_OPEN(path, FS_MODE_READ);
     if (!fil) {
         return 0;
     }

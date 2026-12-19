@@ -76,12 +76,80 @@ typedef void (*fx_process_fn)(void *self, void *in, void *out, void *key);
 #define RENDER_CB        (*(volatile render_fn *)0xC16F36A8u)
 #define BIOS_MALLOC      ((malloc_fn)0xC169C6C0u)
 #define SEQ_STATE        (*(volatile u32 *)0xC1500C88u)
-#define G_CLOCK_TICKS    (*(volatile u32 *)0xC16F3EE4u)
 
 #define F_OPENDIR  ((opendir_fn)0xC150A5E0u)
 #define F_READDIR  ((readdir_fn)0xC1509EA8u)
 #define F_CLOSEDIR ((closedir_fn)0xC150CD60u)
 
 #define SEND_RACK 0xC14C421Cu
+
+/* Payload placement (see payload.ld) and its linker sections */
+#define PAYLOAD_BASE        0xC3F00000u
+#define PAYLOAD_CACHE_BYTES 0x20000u
+#define CACHE_TYPE_ALL      0x7fffu
+#define SEC_DATA __attribute__((section(".data")))
+#define SEC_SMF  __attribute__((section(".smfdata")))
+#define SEC_BIG  __attribute__((section(".bigdata")))
+#define SEC_FAR  __attribute__((section(".far")))
+
+/* Valid OS pointer range (DDR): anything below OS_RAM_BASE is not an OS object */
+#define OS_RAM_BASE    0xC0000000u
+#define OS_RAM_END     0xC8000000u
+
+/* Sequencer / mixer / scene state and calls (stock OS). */
+#define REG32(a)       (*(volatile u32 *)(a))
+#define SCENE_PLAY     ((void (*)(int, int))0xC15728E8u)
+#define STOP_ALL       ((void (*)(int))0xC15713A0u)
+#define SET_MUTE       ((void (*)(int, int))0xC154D4A0u)
+#define SCENE_TICKS    REG32(0xC1500CD0u)
+#define CURSOR_TRACK   REG32(0xC1503808u)
+#define CURSOR_SCENE   REG32(0xC150380Cu)
+#define METRONOME      REG32(0xC14FACB0u)
+#define CLOCK_MS       REG32(0xC16F3EE4u)
+#define NOISE_SRC2     REG32(0xC1500CF4u)
+#define SEQ_PTR        (*(const unsigned char *const volatile *)0xC14ECC94u)
+#define TRACK_TYPE     ((const volatile u32 *)0xC16ED768u)
+#define DRUM_NAMES     ((const volatile unsigned char *)0xC1501750u)
+#define INST_NAMES     ((const volatile unsigned char *)0xC15017A0u)
+#define CLIP_REC_ADDR  0xC143A6E8u
+#define CLIP_REC       ((const volatile unsigned char *)CLIP_REC_ADDR)
+#define LOOP_CLIP      0xC13DAF08u /* [START][END] frames per track and scene */
+/* mute-byte blocks per track type, 52 bytes a track */
+#define MUTE_LOOP      0xC14F7BA8u
+#define MUTE_SHOT      0xC14F7FB8u
+#define MUTE_INST      0xC14F79A0u
+#define MUTE_DRUM      0xC14F7798u
+#define MUTE_MIDI      0xC14F7DB0u
+#define GFX_FB_ADDR    0xC14B8400u
+
+/* Front-panel key codes (ev->key) and the VALUE encoder index */
+#define KEY_UP 17u
+#define KEY_RIGHT 18u
+#define KEY_OK 23u
+#define KEY_LEFT 24u
+#define KEY_DOWN 25u
+#define KEY_CLR 30u
+#define KEY_SELR 9u
+#define KEY_EDIT 28u
+#define KEY_FUNC 19u
+#define KEY_VPRESS 4u
+#define KEY_HOME 27u
+#define KEY_STOP 29u
+#define KEY_ENC_A 1u
+#define KEY_ENC_C 2u
+#define KEY_DELETE 32u
+#define KEY_CANCEL 33u
+#define ENC_VALUE 4
+
+/* FILE_OPEN modes */
+#define FS_MODE_READ   1u    /* existing file only; NULL when missing */
+#define FS_MODE_APPEND 0x32u /* create/append write */
+
+/* FatFs FILINFO field offsets and attribute bits */
+#define FI_ATTR    8u
+#define FI_NAME    22u
+#define AM_HID_SYS 0x06u
+#define AM_DIR     0x10u
+
 
 #endif

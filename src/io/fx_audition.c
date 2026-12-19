@@ -10,20 +10,20 @@
 
 typedef void (*fx_process_fn)(void *self, void *in, void *out, void *key);
 
-static u32 fx_vt_copy[FX_VT_WORDS] __attribute__((section(".data")));
-static fx_process_fn fx_orig_process __attribute__((section(".data")));
+static u32 fx_vt_copy[FX_VT_WORDS] SEC_DATA;
+static fx_process_fn fx_orig_process SEC_DATA;
 
-u32 fx_audition_installed __attribute__((section(".data")));
-static u32 fx_orig_vt __attribute__((section(".data")));
-u32 fx_audition_obj __attribute__((section(".data")));
-u32 fx_audition_slot __attribute__((section(".data")));
-u32 fx_audition_hits __attribute__((section(".data")));
-u32 fx_audition_why __attribute__((section(".data"))); /* last install result: 0 ok, 1 rack off, 2 bad idx, 3 bad obj, 4 bad vt, 5 bad fn */
-u32 fx_audition_active __attribute__((section(".data")));
-u32 fx_audition_try __attribute__((section(".data")));
+u32 fx_audition_installed SEC_DATA;
+static u32 fx_orig_vt SEC_DATA;
+u32 fx_audition_obj SEC_DATA;
+u32 fx_audition_slot SEC_DATA;
+u32 fx_audition_hits SEC_DATA;
+u32 fx_audition_why SEC_DATA; /* last install result: 0 ok, 1 rack off, 2 bad idx, 3 bad obj, 4 bad vt, 5 bad fn */
+u32 fx_audition_active SEC_DATA;
+u32 fx_audition_try SEC_DATA;
 
-u32 fx_audition_saved_on __attribute__((section(".data")));
-u32 fx_audition_saved __attribute__((section(".data"))); /* 0 = untouched, else prior rack index + 1 */
+u32 fx_audition_saved_on SEC_DATA;
+u32 fx_audition_saved SEC_DATA; /* 0 = untouched, else prior rack index + 1 */
 
 static u32 read_w(const volatile u32 *p)
 {
@@ -87,12 +87,12 @@ void fx_audition_install(void)
         return;
     }
     obj = read_w((const volatile u32 *)(SEND_RACK + 8u + 4u * active));
-    if (obj < 0xC0000000u) {
+    if (obj < OS_RAM_BASE) {
         fx_audition_why = 3u;
         return;
     }
     orig_vt = read_w((const volatile u32 *)obj);
-    if (orig_vt < 0xC0000000u) {
+    if (orig_vt < OS_RAM_BASE) {
         fx_audition_why = 4u;
         return;
     }
@@ -106,7 +106,7 @@ void fx_audition_install(void)
     }
     fx_orig_vt = orig_vt;
     fx_orig_process = (fx_process_fn)read_w((const volatile u32 *)(orig_vt + 8u));
-    if ((u32)(uintptr_t)fx_orig_process < 0xC0000000u) {
+    if ((u32)(uintptr_t)fx_orig_process < OS_RAM_BASE) {
         fx_audition_why = 5u;
         return;
     }
@@ -119,7 +119,7 @@ void fx_audition_install(void)
     *obj_vt = (u32)(uintptr_t)fx_vt_copy;
     {
         typedef void (*cache_wbinv_fn)(u32 addr, u32 size, u32 type, int wait);
-        cache_wbinv_fn flush = (cache_wbinv_fn)0xC16ACA00u;
+        cache_wbinv_fn flush = CACHE_WBINV;
         flush((u32)(uintptr_t)fx_vt_copy, FX_VT_WORDS * 4u, 0x7fffu, 1);
         flush(obj, 4u, 0x7fffu, 1);
     }
@@ -133,7 +133,7 @@ void fx_audition_restore(void)
     if (fx_audition_installed != 0u) {
         /* unwrap: the stock vtable goes back, EXTRA/etc run untouched */
         typedef void (*cache_wbinv_fn)(u32 addr, u32 size, u32 type, int wait);
-        cache_wbinv_fn flush = (cache_wbinv_fn)0xC16ACA00u;
+        cache_wbinv_fn flush = CACHE_WBINV;
         if (read_w((const volatile u32 *)fx_audition_obj) == (u32)(uintptr_t)fx_vt_copy) {
             *(volatile u32 *)fx_audition_obj = fx_orig_vt;
             flush(fx_audition_obj, 4u, 0x7fffu, 1);

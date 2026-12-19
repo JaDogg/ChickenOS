@@ -69,6 +69,7 @@ const char *se_err_text(int err)
     case SE_EMPTY: return "NO NOTES";
     case SE_MIXED: return "TRACKS DIFFER";
     case SE_TEMPO: return "TEMPO DIFFERS";
+    case SE_RANGE: return "PITCH OUT OF RANGE";
     default: return "FILE ERROR";
     }
 }
@@ -321,6 +322,190 @@ int se_trim(SeSong *s)
     }
     s->end = stop - start;
     return SE_OK;
+}
+
+/* --- shift, flip, humanise --- */
+
+/* Stable insertion sort: by tick, note-offs before note-ons at the same tick. */
+static void sort_time(SeSong *s)
+{
+    unsigned i, j;
+
+    for (i = 1; i < s->n; i++) {
+        SeEv e = s->ev[i];
+
+        for (j = i; j > 0u; j--) {
+            const SeEv *p = &s->ev[j - 1u];
+
+            if (p->tick < e.tick || (p->tick == e.tick && p->kind <= e.kind)) {
+                break;
+            }
+            s->ev[j] = *p;
+        }
+        s->ev[j] = e;
+    }
+}
+
+#define NO_PARTNER 0xFFFFu
+
+/* partner[i] = index of the note-off that ends note-on i (first later off, same track/pitch). */
+static void pair_notes(const SeSong *s, unsigned short *partner)
+{
+    unsigned char used[SE_MAX / 8u];
+    unsigned i, j;
+
+    for (i = 0; i < sizeof used; i++) {
+        used[i] = 0;
+    }
+    for (i = 0; i < s->n; i++) {
+        partner[i] = NO_PARTNER;
+        if (!s->ev[i].kind) {
+            continue;
+        }
+        for (j = i + 1u; j < s->n; j++) {
+            if (!s->ev[j].kind && s->ev[j].pitch == s->ev[i].pitch &&
+                s->ev[j].track == s->ev[i].track && !(used[j >> 3] & (1u << (j & 7u)))) {
+                used[j >> 3] |= (unsigned char)(1u << (j & 7u));
+                partner[i] = (unsigned short)j;
+                break;
+            }
+        }
+    }
+}
+
+int se_shift(SeSong *s, int semis, int ticks)
+{
+    unsigned short partner[SE_MAX];
+    unsigned i, end = s->end ? s->end : 1u;
+    int t = ticks % (int)end;
+
+    for (i = 0; i < s->n; i++) {
+        int p = (int)s->ev[i].pitch + semis;
+
+        if (s->ev[i].track == 1u && (p < 0 || p > 127)) {
+            return SE_RANGE;
+        }
+    }
+    for (i = 0; i < s->n; i++) {
+        if (s->ev[i].track == 1u) {
+            s->ev[i].pitch = (unsigned char)((int)s->ev[i].pitch + semis);
+        }
+    }
+    if (t < 0) {
+        t += (int)end;
+    }
+    if (t == 0) {
+        return SE_OK;
+    }
+    pair_notes(s, partner);
+    for (i = 0; i < s->n; i++) {
+        unsigned on, len, off;
+
+        if (!s->ev[i].kind || partner[i] == NO_PARTNER) {
+            continue;
+        }
+        on = s->ev[i].tick;
+        len = s->ev[partner[i]].tick - on;
+        on = (on + (unsigned)t) % end;
+        off = on + len;
+        s->ev[i].tick = on;
+        s->ev[partner[i]].tick = off > s->end ? s->end : off;
+    }
+    sort_time(s);
+    return SE_OK;
+}
+
+void se_flip_v(SeSong *s)
+{
+    unsigned i, lo = 255u, hi = 0;
+
+    for (i = 0; i < s->n; i++) {
+        if (s->ev[i].track == 1u) {
+            lo = s->ev[i].pitch < lo ? s->ev[i].pitch : lo;
+            hi = s->ev[i].pitch > hi ? s->ev[i].pitch : hi;
+        }
+    }
+    for (i = 0; i < s->n; i++) {
+        if (s->ev[i].track == 1u) {
+            s->ev[i].pitch = (unsigned char)(lo + hi - s->ev[i].pitch);
+        }
+    }
+}
+
+void se_flip_h(SeSong *s)
+{
+    unsigned i;
+
+    for (i = 0; i < s->n; i++) {
+        unsigned t = s->ev[i].tick > s->end ? s->end : s->ev[i].tick;
+
+        s->ev[i].tick = s->end - t;
+        s->ev[i].kind = (unsigned char)!s->ev[i].kind;
+    }
+    sort_time(s);
+}
+
+static unsigned hrnd(unsigned *st)
+{
+    unsigned x = *st;
+
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *st = x;
+    return x >> 8;
+}
+
+void se_humanise(SeSong *s, unsigned vel, unsigned time, unsigned gate, unsigned seed)
+{
+    unsigned short partner[SE_MAX];
+    unsigned st = (seed * 40503u) ^ 0xA5A5A5A5u, i;
+
+    st = st ? st : 1u;
+    pair_notes(s, partner);
+    for (i = 0; i < s->n; i++) {
+        unsigned r1, r2, r3, r4, on, off, len, cut;
+        int v;
+
+        if (!s->ev[i].kind) {
+            continue;
+        }
+        r1 = hrnd(&st);
+        r2 = hrnd(&st);
+        r3 = hrnd(&st);
+        r4 = hrnd(&st);
+        v = (int)s->ev[i].vel + (int)(r1 % (4u * vel + 1u)) - (int)(2u * vel);
+        s->ev[i].vel = (unsigned char)(v < 1 ? 1 : (v > 127 ? 127 : v));
+        if (partner[i] == NO_PARTNER) {
+            continue;
+        }
+        on = s->ev[i].tick;
+        off = s->ev[partner[i]].tick;
+        len = off - on;
+        if (time && (r2 % 100u) < time * 10u) {
+            if ((r4 & 1u) && on + 1u < s->end) {
+                on++;
+            } else if (on > 0u) {
+                on--;
+            } else if (on + 1u < s->end) {
+                on++;
+            }
+        }
+        cut = gate ? r3 % (gate * 2u + 1u) : 0u;
+        if (cut > len / 4u) {
+            cut = len / 4u;
+        }
+        len -= cut;
+        if (len < 4u) {
+            len = off - s->ev[i].tick < 4u ? off - s->ev[i].tick : 4u;
+        }
+        if (on + len > s->end) {
+            len = s->end - on;
+        }
+        s->ev[i].tick = on;
+        s->ev[partner[i]].tick = on + len;
+    }
+    sort_time(s);
 }
 
 /* --- write --- */

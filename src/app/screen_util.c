@@ -12,6 +12,12 @@
 #define UT_ROWS 6u
 
 static u8 ut_page, ut_mode;
+/* page 2: edit the picked file. SHIFT/FLIP act at once on each key; HUM edits knobs, OK applies. */
+static int sh_semis, sh_ticks;
+static u8 hm_vel = 4, hm_time = 3, hm_gate = 3, hm_field;
+static u16 hm_seed = 1;
+#define HM_N 4u
+#define SIXTEENTH 18
 
 void util_enter(void)
 {
@@ -20,22 +26,153 @@ void util_enter(void)
     state = S_UTIL;
 }
 
+static void num_text(char *dst, unsigned v)
+{
+    unsigned d = 1;
+
+    while (dst[0]) {
+        dst++;
+    }
+    while (v / d >= 10u) {
+        d *= 10u;
+    }
+    for (; d; d /= 10u) {
+        *dst++ = (char)('0' + (v / d) % 10u);
+    }
+    *dst = 0;
+}
+
+static void start_name(void)
+{
+    su_back = S_UTIL;
+    name_owner = 8;
+    su_name_default();
+    name_edit_bind(su_name, &su_ncur, 1);
+    ut_page = 0;
+    state = S_NAME;
+}
+
+static void hm_change(int d)
+{
+    int v;
+
+    if (hm_field == 3u) {
+        v = (int)hm_seed + d;
+        hm_seed = (u16)(v < 1 ? 1 : (v > 65535 ? 65535 : v));
+        return;
+    }
+    {
+        u8 *p = hm_field == 0u ? &hm_vel : hm_field == 1u ? &hm_time : &hm_gate;
+
+        v = (int)*p + d;
+        *p = (u8)(v < 0 ? 0 : (v > 10 ? 10 : v));
+    }
+}
+
+static void edit_key(u32 bit)
+{
+    if (bit == KEY_CLR) {
+        ut_page = 1;
+        su_status[0] = 0;
+        su_begin(ut_mode);
+        return;
+    }
+    if (ut_mode == SU_SHIFT) {
+        int ds = bit == KEY_UP ? 1 : bit == KEY_DOWN ? -1 : 0;
+        int dt = bit == KEY_RIGHT ? SIXTEENTH : bit == KEY_LEFT ? -SIXTEENTH : 0;
+
+        if (ds || dt) {
+            if (su_shift(ds, dt) == 0) {
+                sh_semis += ds;
+                sh_ticks += dt;
+            }
+        } else if (bit == KEY_OK) {
+            start_name();
+        }
+    } else if (ut_mode == SU_FLIP) {
+        if (bit == KEY_UP || bit == KEY_DOWN) {
+            su_flip(0);
+        } else if (bit == KEY_LEFT || bit == KEY_RIGHT) {
+            su_flip(1);
+        } else if (bit == KEY_OK) {
+            start_name();
+        }
+    } else {
+        if (bit == KEY_UP) {
+            hm_field = (u8)(hm_field ? hm_field - 1u : HM_N - 1u);
+        } else if (bit == KEY_DOWN) {
+            hm_field = (u8)((hm_field + 1u) % HM_N);
+        } else if (bit == KEY_LEFT) {
+            hm_change(-1);
+        } else if (bit == KEY_RIGHT) {
+            hm_change(1);
+        } else if (bit == KEY_OK) {
+            su_humanise(hm_vel, hm_time, hm_gate, hm_seed);
+            start_name();
+        }
+    }
+}
+
 void draw_util(void *canvas)
 {
     u32 n, cur, i, first;
 
     if (ut_page == 0u) {
-        static const char *const NAME[2] = {"TRIM", "APPEND"};
-        static const char *const INFO[2] = {"CUT LEADING/TRAILING RESTS", "JOIN TWO FILES END TO END"};
+        static const char *const NAME[SU_MODES] = {"TRIM", "APPEND", "SHIFT", "FLIP", "HUMANISE"};
+        static const char *const INFO[SU_MODES] = {"CUT LEADING/TRAILING RESTS", "JOIN TWO FILES END TO END",
+                                                   "PITCH UP/DN  TIME L/R", "FLIP PITCH / TIME",
+                                                   "VEL + MICRO TIMING"};
 
         ui_chrome(canvas, launcher_text, "SMF UTIL", "OK:OPEN");
-        for (i = 0; i < 2u; i++) {
+        for (i = 0; i < SU_MODES; i++) {
             ui_list_pick_row(launcher_text, canvas, UI_PICK_FIRST_Y + (int)i * UI_LIST_ROW_STEP12,
                              i == ut_mode, 5, NAME[i]);
         }
-        ui_text(launcher_text, canvas, INFO[ut_mode], 4, 60, G_DIM);
-        ui_text(launcher_text, canvas, "OUR OWN .MID FILES ONLY", 4, 72, G_DIM);
+        ui_text(launcher_text, canvas, INFO[ut_mode], 4, 82, G_DIM);
         ui_text(launcher_text, canvas, su_status, 4, 90, G_HI);
+        ui_text(launcher_text, canvas, "CLR:BACK", 4, 101, G_DIM);
+        return;
+    }
+    if (ut_page == 2u) {
+        static const char *const HL[HM_N] = {"VEL", "TIME", "GATE", "SEED"};
+
+        if (ut_mode == SU_HUM) {
+            ui_chrome(canvas, launcher_text, "HUMANISE", "OK:APPLY");
+            for (i = 0; i < HM_N; i++) {
+                unsigned v = i == 0 ? hm_vel : i == 1 ? hm_time : i == 2 ? hm_gate : hm_seed;
+
+                line[0] = 0;
+                str_append_n(line, HL[i], 6u);
+                str_append_n(line, "  ", 2u);
+                num_text(line, v);
+                ui_list_pick_row(launcher_text, canvas, UI_PICK_FIRST_Y + (int)i * UI_LIST_ROW_STEP12,
+                                 i == hm_field, 5, line);
+            }
+            ui_text(launcher_text, canvas, "L/R:CHANGE", 4, 90, G_DIM);
+        } else if (ut_mode == SU_SHIFT) {
+            ui_chrome(canvas, launcher_text, "SHIFT", "OK:NAME");
+            line[0] = 0;
+            str_append_n(line, "PITCH ", 6u);
+            if (sh_semis < 0) {
+                str_append_n(line, "-", 1u);
+            }
+            num_text(line, (unsigned)(sh_semis < 0 ? -sh_semis : sh_semis));
+            ui_text(launcher_text, canvas, line, 4, 30, G_HI);
+            line[0] = 0;
+            str_append_n(line, "TIME  ", 6u);
+            if (sh_ticks < 0) {
+                str_append_n(line, "-", 1u);
+            }
+            num_text(line, (unsigned)((sh_ticks < 0 ? -sh_ticks : sh_ticks) / SIXTEENTH));
+            str_append_n(line, "/16", 3u);
+            ui_text(launcher_text, canvas, line, 4, 44, G_HI);
+            ui_text(launcher_text, canvas, "UP/DN:SEMITONE L/R:1/16", 4, 66, G_DIM);
+        } else {
+            ui_chrome(canvas, launcher_text, "FLIP", "OK:NAME");
+            ui_text(launcher_text, canvas, "UP/DN:FLIP PITCH", 4, 40, G_HI);
+            ui_text(launcher_text, canvas, "L/R:FLIP TIME", 4, 54, G_HI);
+        }
+        ui_text(launcher_text, canvas, su_status, 4, 78, G_HI);
         ui_text(launcher_text, canvas, "CLR:BACK", 4, 101, G_DIM);
         return;
     }
@@ -43,7 +180,10 @@ void draw_util(void *canvas)
     cur = su_cursor();
     first = cur >= UT_ROWS ? cur - (UT_ROWS - 1u) : 0u;
     ui_chrome(canvas, launcher_text,
-              ut_mode == SU_TRIM ? "TRIM: PICK" : (su_picked() ? "APPEND: NEXT" : "APPEND: FIRST"),
+              ut_mode == SU_TRIM ? "TRIM: PICK"
+              : ut_mode == SU_APPEND ? (su_picked() ? "APPEND: NEXT" : "APPEND: FIRST")
+              : ut_mode == SU_SHIFT ? "SHIFT: PICK"
+              : ut_mode == SU_FLIP ? "FLIP: PICK" : "HUMANISE: PICK",
               "OK:PICK");
     for (i = 0; i < UT_ROWS && first + i < n; i++) {
         line[0] = 0;
@@ -52,14 +192,14 @@ void draw_util(void *canvas)
                          first + i == cur, 5, line);
     }
     ui_text(launcher_text, canvas, su_status, 4, 90, G_HI);
-    ui_text(launcher_text, canvas, "CLR:BACK", 4, 101, G_DIM);
+    ui_text(launcher_text, canvas, "CLR:UP/BACK", 4, 101, G_DIM);
 }
 
 void util_key(u32 bit)
 {
     if (ut_page == 0u) {
         if (bit == KEY_UP || bit == KEY_DOWN) {
-            ut_mode ^= 1u;
+            ut_mode = (u8)(bit == KEY_UP ? (ut_mode ? ut_mode - 1u : SU_MODES - 1u) : (ut_mode + 1u) % SU_MODES);
         } else if (bit == KEY_OK) {
             su_begin(ut_mode);
             ut_page = 1;
@@ -68,21 +208,27 @@ void util_key(u32 bit)
         }
         return;
     }
+    if (ut_page == 2u) {
+        edit_key(bit);
+        return;
+    }
     if (bit == KEY_UP) {
         su_move(-1);
     } else if (bit == KEY_DOWN) {
         su_move(1);
     } else if (bit == KEY_OK) {
         if (su_pick()) {
-            su_back = S_UTIL;
-            name_owner = 8;
-            su_name_default();
-            name_edit_bind(su_name, &su_ncur, 1);
-            ut_page = 0;
-            state = S_NAME;
+            if (ut_mode >= SU_SHIFT) {
+                sh_semis = sh_ticks = 0;
+                ut_page = 2;
+            } else {
+                start_name();
+            }
         }
     } else if (bit == KEY_CLR) {
-        ut_page = 0;
-        su_status[0] = 0;
+        if (!su_up()) { /* at the top folder: back to the modes */
+            ut_page = 0;
+            su_status[0] = 0;
+        }
     }
 }

@@ -20,7 +20,7 @@ u32 ms_obuf_probe;
 ms_config_t ms_cfg;
 ms_voice_t ms_voice;
 ms_render_t ms_render;
-ms_wav_src_t ms_wav __attribute__((section(".data"))) = {0};
+ms_wav_src_t ms_wav SEC_DATA = {0};
 ms_ring_t ms_ring;
 ms_config_t ms_slots[MS_CONFIG_SLOTS];
 
@@ -45,12 +45,12 @@ void ms_set_decim(u32 sh)
     ms_khz = khz[sh];
 }
 /* --- .bigdata (see the header comment) --- */
-float sub_va[1024] __attribute__((section(".bigdata"))) = {0.0f};
+float sub_va[1024] SEC_BIG = {0.0f};
 float sub_fm[1024] __attribute__((aligned(8))); /* .far */
 float sub_nz[1024] __attribute__((aligned(8))); /* .far: cleared every sub-block */
 float sub_work[1024] __attribute__((aligned(8))); /* .far */
-u16 obuf[4096] __attribute__((section(".bigdata"))) = {0}; /* also skipback.c */
-float aud_ring[MS_RING_FRAMES] __attribute__((section(".smfdata")));
+u16 obuf[4096] SEC_BIG = {0}; /* also skipback.c */
+float aud_ring[MS_RING_FRAMES] SEC_SMF;
 const float lfo_beats[8] = {
     0.0625f, 0.125f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f
 };
@@ -79,7 +79,7 @@ static float fm_oct_ratio(u8 v)
 }
 
 #ifndef MS_NOISE_SEED /* host unit tests give a constant: these are stock RAM words */
-#define MS_NOISE_SEED (*(volatile u32 *)0xC16F3EE4u ^ *(volatile u32 *)0xC1500CF4u)
+#define MS_NOISE_SEED (CLOCK_MS ^ NOISE_SRC2)
 #endif
 
 /* Set the oscillator pitch; the FM pair follows the VA frequency. */

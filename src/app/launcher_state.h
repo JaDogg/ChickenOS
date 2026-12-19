@@ -6,25 +6,7 @@
 #include "preset_file.h"
 #include "synth_factory_presets.h"
 
-#define KEY_UP 17u
-#define KEY_RIGHT 18u
-#define KEY_OK 23u
-#define KEY_LEFT 24u
-#define KEY_DOWN 25u
-#define KEY_CLR 30u
-#define KEY_SELR 9u
-#define KEY_EDIT 28u
-#define KEY_FUNC 19u
-#define KEY_VPRESS 4u
-#define KEY_HOME 27u
-#define KEY_STOP 29u
-#define KEY_ENC_A 1u
-#define KEY_ENC_C 2u
-#define KEY_DELETE 32u
-#define KEY_CANCEL 33u
-#define ENC_VALUE 4
-
-#define CHICKEN_BUILD "R37"
+#define CHICKEN_BUILD "R38"
 
 enum {
     S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG,

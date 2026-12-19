@@ -195,13 +195,13 @@ static u32 render_frames(void)
  * keeps the old one (there is no rename to do better with). */
 static void *open_fresh(const char *path)
 {
-    void *f = FILE_OPEN(path, MODE_APPEND_WRITE);
+    void *f = FILE_OPEN(path, FS_MODE_APPEND);
 
     if (f == 0 || FILE_CLOSE(f) != 0u) {
         return 0;
     }
     (void)FILE_UNLINK(path);
-    return FILE_OPEN(path, MODE_APPEND_WRITE);
+    return FILE_OPEN(path, FS_MODE_APPEND);
 }
 
 static u32 open_render_file(void)
@@ -523,7 +523,7 @@ static u32 kit_open(void)
     u32 r;
     if (ms_wav.on) { /* open the source before touching the old kit */
         wav_close();
-        wav_fil = FILE_OPEN(ms_wav.path, MODE_READ);
+        wav_fil = FILE_OPEN(ms_wav.path, FS_MODE_READ);
         if (wav_fil == 0) {
             return 0xFFFDu;
         }

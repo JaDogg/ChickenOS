@@ -39,7 +39,8 @@ enum {
     SE_EMPTY,       /* no notes */
     SE_MIXED,       /* append: files hold different tracks */
     SE_TEMPO,       /* append: files have different tempo */
-    SE_IO           /* reader or writer failed */
+    SE_IO,          /* reader or writer failed */
+    SE_RANGE        /* shift: a note would leave 0..127 */
 };
 
 /* Short status text (23 chars at most), e.g. "NOT FORMAT 1". */
@@ -58,6 +59,21 @@ int se_append(SeSong *s, se_read_fn rd, void *ctx);
 /* Drop the rests at the start and end, rounded out to bar lines: the first note starts in
  * bar one and the last note ends inside the last bar. Rests inside the song stay. */
 int se_trim(SeSong *s);
+
+/* SHIFT: pitch by `semis` (inst track only; drums untouched) and time by `ticks` (all tracks).
+ * Time wraps inside the loop 0..s->end; a note that would run past the end is cut at s->end.
+ * Returns SE_RANGE (song unchanged) if any inst pitch would leave 0..127, else SE_OK. */
+int se_shift(SeSong *s, int semis, int ticks);
+
+/* FLIP vertical: mirror inst pitches around the middle of their lowest..highest (drums untouched).
+ * FLIP horizontal: play the loop backwards (tick -> end - tick, on/off swapped), all tracks. */
+void se_flip_v(SeSong *s);
+void se_flip_h(SeSong *s);
+
+/* HUMANISE: velocity +-(2*vel) (clamped 1..127); each note starts 1 tick early/late with
+ * chance time*10 %; each note is shortened by 0..2*gate ticks (at most len/4, min 4 ticks long).
+ * Knobs are 0..10, 0 = off. The same seed gives the same result. Pitches never change. */
+void se_humanise(SeSong *s, unsigned vel, unsigned time, unsigned gate, unsigned seed);
 
 /* Write the song. buf/cap is the chunk buffer; sink gets the file bytes. Returns SE_OK or SE_IO. */
 int se_write(const SeSong *s, unsigned char *buf, unsigned cap, smf_sink sink, void *kctx);

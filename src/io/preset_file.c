@@ -1,21 +1,13 @@
 /* Synth preset (engine + vector) save/load to the card. File API addresses and semantics are
  * verified in the emulator; hardware still unverified.
- * Write pattern matches smf.c: unlink, then FILE_OPEN mode 0x32 (append). */
+ * Write pattern matches smf.c: unlink, then FILE_OPEN FS_MODE_APPEND. */
 #include "preset_file.h"
 #include "core/stock.h"
 #include "core/str.h"
 #include "ui_synth.h"
 #include "synth_factory_presets.h"
 
-#define FILE_OPEN_P FILE_OPEN
-#define FILE_READ_P FILE_READ
-#define FILE_WRITE_P FILE_WRITE
-#define FILE_CLOSE_P FILE_CLOSE
-#define FILE_UNLINK_P FILE_UNLINK
-#define FILE_MKDIR_P FILE_MKDIR
 
-#define PF_MODE_READ 1u
-#define PF_MODE_APPEND 0x32u
 
 u16 pf_used;
 char pf_slot_name[PF_SLOTS][9];
@@ -24,7 +16,7 @@ u8 pf_corner_name[4][9];
 u8 pf_preset_name[9];
 static u8 names_ready;
 /* card I/O buffer in payload RAM, not the task stack (as smf.c's filebuf) */
-static u8 pf_buf[PF_VEC_MAX + 1u] __attribute__((section(".smfdata")));
+static u8 pf_buf[PF_VEC_MAX + 1u] SEC_SMF;
 
 void pf_set_status(const char *s)
 {
@@ -285,18 +277,18 @@ static void read_name(u8 kind, u8 slot)
 
     d[0] = 0;
     pf_path(kind, slot, path);
-    f = FILE_OPEN_P(path, PF_MODE_READ);
+    f = FILE_OPEN(path, FS_MODE_READ);
     if (!f) {
         return;
     }
     pf_used |= (u16)(1u << slot);
-    if (FILE_READ_P(f, buf, &cnt) == 0u && cnt >= (u32)off + PF_NAME) {
+    if (FILE_READ(f, buf, &cnt) == 0u && cnt >= (u32)off + PF_NAME) {
         for (i = 0; i < PF_NAME; i++) {
             d[i] = (char)clean(buf[off + i]);
         }
         d[PF_NAME] = 0;
     }
-    (void)FILE_CLOSE_P(f);
+    (void)FILE_CLOSE(f);
 }
 
 void pf_scan(u8 kind)
@@ -315,10 +307,10 @@ static int write_file(const char *path, u8 *buf, u32 n)
     u32 cnt, r;
 
     /* open before unlinking, so a card that opens nothing keeps the old file */
-    f = FILE_OPEN_P(path, PF_MODE_APPEND);
-    if (f && FILE_CLOSE_P(f) == 0u) {
-        (void)FILE_UNLINK_P(path);
-        f = FILE_OPEN_P(path, PF_MODE_APPEND);
+    f = FILE_OPEN(path, FS_MODE_APPEND);
+    if (f && FILE_CLOSE(f) == 0u) {
+        (void)FILE_UNLINK(path);
+        f = FILE_OPEN(path, FS_MODE_APPEND);
     } else {
         f = 0;
     }
@@ -327,8 +319,8 @@ static int write_file(const char *path, u8 *buf, u32 n)
         return PF_ERR_OPEN;
     }
     cnt = n;
-    r = FILE_WRITE_P(f, buf, &cnt);
-    if (FILE_CLOSE_P(f) != 0u || r != 0u || cnt != n) {
+    r = FILE_WRITE(f, buf, &cnt);
+    if (FILE_CLOSE(f) != 0u || r != 0u || cnt != n) {
         pf_set_status("WRITE FAIL");
         return PF_ERR_IO;
     }
@@ -362,8 +354,8 @@ int pf_save(u8 kind, u8 slot)
         n = pf_encode_engine(&ms_cfg, pf_corner_name[ms_vec_edit & 3u], buf);
     }
     pf_path(kind, slot, path);
-    (void)FILE_MKDIR_P("SmplTrek");          /* exists already -> harmless error */
-    (void)FILE_MKDIR_P("SmplTrek/Preset");
+    (void)FILE_MKDIR("SmplTrek");          /* exists already -> harmless error */
+    (void)FILE_MKDIR("SmplTrek/Preset");
     rc = write_file(path, buf, n);
     if (rc != PF_OK) {
         return rc;
@@ -386,14 +378,14 @@ int pf_load(u8 kind, u8 slot)
     }
     pf_names_init();
     pf_path(kind, slot, path);
-    f = FILE_OPEN_P(path, PF_MODE_READ);
+    f = FILE_OPEN(path, FS_MODE_READ);
     if (!f) {
         pf_set_status("EMPTY");
         return PF_ERR_EMPTY;
     }
     cnt = PF_VEC_MAX;
-    r = FILE_READ_P(f, buf, &cnt);
-    (void)FILE_CLOSE_P(f);
+    r = FILE_READ(f, buf, &cnt);
+    (void)FILE_CLOSE(f);
     if (r != 0u) {
         pf_set_status("READ FAIL");
         return PF_ERR_IO;
@@ -449,7 +441,7 @@ int pf_delete(u8 kind, u8 slot)
         return PF_ERR_EMPTY;
     }
     pf_path(kind, slot, path);
-    if (FILE_UNLINK_P(path) != 0u) {
+    if (FILE_UNLINK(path) != 0u) {
         pf_set_status("DELETE FAIL");
         return PF_ERR_IO;
     }
@@ -471,13 +463,13 @@ int pf_rename(u8 kind, u8 slot, const u8 *name)
         return PF_ERR_EMPTY;
     }
     pf_path(kind, slot, path);
-    f = FILE_OPEN_P(path, PF_MODE_READ);
+    f = FILE_OPEN(path, FS_MODE_READ);
     if (!f) {
         pf_set_status("EMPTY");
         return PF_ERR_EMPTY;
     }
-    r = FILE_READ_P(f, buf, &cnt);
-    (void)FILE_CLOSE_P(f);
+    r = FILE_READ(f, buf, &cnt);
+    (void)FILE_CLOSE(f);
     if (r != 0u || cnt < off + PF_NAME || buf[0] != 'C' || buf[1] != 'H' || buf[2] != 'K') {
         pf_set_status("BAD FILE");
         return PF_ERR_FORMAT;

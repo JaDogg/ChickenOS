@@ -4,8 +4,6 @@
 
 #include "macro_synth.h"
 
-#define MODE_READ 0x01u
-#define MODE_APPEND_WRITE 0x32u
 #define PAYLOAD_BYTES 0x20000u
 
 extern u32 ms_dbg_phase;

@@ -9,10 +9,6 @@
 
 #include "core/stock.h"
 
-#define F_OPEN  FILE_OPEN
-#define F_READ  FILE_READ
-#define F_CLOSE FILE_CLOSE
-#define F_LSEEK FILE_LSEEK
 
 extern unsigned short obuf[4096];
 #define BUF_BYTES 8192u
@@ -24,17 +20,16 @@ extern unsigned short obuf[4096];
 #define PAD_CAP (2u * 48000u) /* WAV_PAD_MAX */
 
 /* .data, not .far: the NOLOAD region is full */
-#define D __attribute__((section(".data")))
-static sl_t sl D = {0};
-static sl_onsets_t onsets D = {0};
-static u8 peak[COLS] D = {0};
-static u8 live D = 0;       /* sl belongs to the current pick */
-static u8 zoom D = 0, sel D = 0, hits_on D = 0, failed D = 0;
-static u8 col D = 0;        /* next waveform column to scan */
-static u32 col_at D = 0;    /* next frame of that column */
-static u32 hit_at D = 0;    /* frames fed to the onset finder */
-static u32 view_at D = 0, view_n D = 0;
-static u32 buf_at D = 0, buf_n D = 0;
+static sl_t sl SEC_DATA = {0};
+static sl_onsets_t onsets SEC_DATA = {0};
+static u8 peak[COLS] SEC_DATA = {0};
+static u8 live SEC_DATA = 0;       /* sl belongs to the current pick */
+static u8 zoom SEC_DATA = 0, sel SEC_DATA = 0, hits_on SEC_DATA = 0, failed SEC_DATA = 0;
+static u8 col SEC_DATA = 0;        /* next waveform column to scan */
+static u32 col_at SEC_DATA = 0;    /* next frame of that column */
+static u32 hit_at SEC_DATA = 0;    /* frames fed to the onset finder */
+static u32 view_at SEC_DATA = 0, view_n SEC_DATA = 0;
+static u32 buf_at SEC_DATA = 0, buf_n SEC_DATA = 0;
 
 void sui_reset(void) { live = 0; }
 
@@ -112,7 +107,7 @@ static u32 window(void *f, u32 at, u32 *reads)
     got = n * 2u * ch;
     buf_n = 0;
     CACHE_WBINV((u32)obuf, BUF_BYTES, 0x7fffu, 1);
-    if (F_LSEEK(f, ms_wav.data_off + at * 2u * ch) != 0u || F_READ(f, obuf, &got) != 0u ||
+    if (FILE_LSEEK(f, ms_wav.data_off + at * 2u * ch) != 0u || FILE_READ(f, obuf, &got) != 0u ||
         got != n * 2u * ch) {
         failed = 1;
         return 0;
@@ -194,7 +189,7 @@ void sui_step(void)
     if (!live || failed || (col >= COLS && !hits_on)) {
         return;
     }
-    f = F_OPEN(ms_wav.path, 1u);
+    f = FILE_OPEN(ms_wav.path, FS_MODE_READ);
     if (!f) {
         failed = 1;
         return;
@@ -204,7 +199,7 @@ void sui_step(void)
         scan_hits(f, &reads);
     }
     scan_wave(f, &reads);
-    (void)F_CLOSE(f);
+    (void)FILE_CLOSE(f);
 }
 
 /* region moved or pad count changed: HITS has to be worked out again */

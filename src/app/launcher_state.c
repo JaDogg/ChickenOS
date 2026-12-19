@@ -1,6 +1,7 @@
 /* Definitions for launcher_state.h globals. */
 #include "launcher_state.h"
 #include "core/str.h"
+#include "core/stock.h"
 #include "macro_synth.h"
 #include "synth_factory_presets.h"
 #include "preset_file.h"
@@ -43,7 +44,7 @@ void launcher_text(void *canvas, const char *s, int x, int y, int grey)
 
 void clear_oled(void)
 {
-    u32 *p = (u32 *)0xC14B8400u;
+    u32 *p = (u32 *)GFX_FB_ADDR;
     u32 i;
 
     for (i = 0; i < 2048u; i++) {

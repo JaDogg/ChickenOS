@@ -4,7 +4,7 @@
 
 #include "core/types.h"
 
-enum { SU_TRIM = 0, SU_APPEND = 1 };
+enum { SU_TRIM = 0, SU_APPEND = 1, SU_SHIFT = 2, SU_FLIP = 3, SU_HUM = 4, SU_MODES };
 
 extern u8 su_name[9];
 extern u8 su_ncur;
@@ -15,10 +15,15 @@ unsigned su_count(void);
 unsigned su_cursor(void);
 const char *su_name_at(unsigned i);
 void su_move(int d);
+int su_up(void);                 /* up a folder: 1 = went up, 0 = at the top */
 u8 su_picked(void);              /* files read so far in this run (0..2) */
-/* Read the file under the cursor. Trim: loads and trims. Append: the first pick loads, the
+/* OK on the cursor row: a folder is entered (0); a file is read. Trim: loads and trims. Append: the first pick loads, the
  * second appends. Returns 1 when the result is ready to name, else 0 with su_status set. */
 int su_pick(void);
+/* SHIFT / FLIP / HUMANISE edit the loaded file in RAM; call after su_pick() returned 1. */
+int su_shift(int semis, int ticks);              /* 0 ok, else su_status set (range) */
+void su_flip(int horizontal);
+void su_humanise(unsigned vel, unsigned time, unsigned gate, unsigned seed);
 void su_name_default(void);
 /* 0 = wrote, 1 = overwrite ask, 2 = error. */
 int su_commit(void);
