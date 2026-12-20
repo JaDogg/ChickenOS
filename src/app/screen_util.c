@@ -12,8 +12,9 @@
 #define UT_ROWS 6u
 
 static u8 ut_page, ut_mode;
-/* page 2: edit the picked file. SHIFT/FLIP act at once on each key; HUM edits knobs, OK applies. */
+/* page 2: edit the picked file. SHIFT acts at once on each key; FLIP picks one of three, OK applies; HUM edits knobs, OK applies. */
 static int sh_semis, sh_ticks;
+static u8 fl_pick;
 static u8 hm_vel = 4, hm_time = 3, hm_gate = 3, hm_field;
 static u16 hm_seed = 1;
 #define HM_N 4u
@@ -90,11 +91,12 @@ static void edit_key(u32 bit)
             start_name();
         }
     } else if (ut_mode == SU_FLIP) {
-        if (bit == KEY_UP || bit == KEY_DOWN) {
-            su_flip(0);
-        } else if (bit == KEY_LEFT || bit == KEY_RIGHT) {
-            su_flip(1);
+        if (bit == KEY_UP || bit == KEY_LEFT) {
+            fl_pick = (u8)(fl_pick ? fl_pick - 1u : SU_FL_N - 1u);
+        } else if (bit == KEY_DOWN || bit == KEY_RIGHT) {
+            fl_pick = (u8)((fl_pick + 1u) % SU_FL_N);
         } else if (bit == KEY_OK) {
+            su_flip(fl_pick);
             start_name();
         }
     } else {
@@ -120,7 +122,7 @@ void draw_util(void *canvas)
     if (ut_page == 0u) {
         static const char *const NAME[SU_MODES] = {"TRIM", "APPEND", "SHIFT", "FLIP", "HUMANISE"};
         static const char *const INFO[SU_MODES] = {"CUT LEADING/TRAILING RESTS", "JOIN TWO FILES END TO END",
-                                                   "PITCH UP/DN  TIME L/R", "FLIP PITCH / TIME",
+                                                   "PITCH UP/DN  TIME L/R", "REVERSE TIME / PITCH",
                                                    "VEL + MICRO TIMING"};
 
         ui_chrome(canvas, launcher_text, "SMF UTIL", "OK:OPEN");
@@ -168,9 +170,13 @@ void draw_util(void *canvas)
             ui_text(launcher_text, canvas, line, 4, 44, G_HI);
             ui_text(launcher_text, canvas, "UP/DN:SEMITONE L/R:1/16", 4, 66, G_DIM);
         } else {
+            static const char *const FL[SU_FL_N] = {"TIME (L/R)", "PITCH (UP/DN)", "BOTH"};
+
             ui_chrome(canvas, launcher_text, "FLIP", "OK:NAME");
-            ui_text(launcher_text, canvas, "UP/DN:FLIP PITCH", 4, 40, G_HI);
-            ui_text(launcher_text, canvas, "L/R:FLIP TIME", 4, 54, G_HI);
+            for (i = 0; i < SU_FL_N; i++) {
+                ui_list_pick_row(launcher_text, canvas, UI_PICK_FIRST_Y + (int)i * UI_LIST_ROW_STEP12,
+                                 i == fl_pick, 5, FL[i]);
+            }
         }
         ui_text(launcher_text, canvas, su_status, 4, 78, G_HI);
         ui_text(launcher_text, canvas, "CLR:BACK", 4, 101, G_DIM);

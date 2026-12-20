@@ -1,5 +1,7 @@
 /* Macro synth tab layout (STABS), param labels, and value formatting. */
 #include "ui_synth_tab.h"
+#include "macro_synth.h"
+#include "wv_bank.h"
 #define NP ST_NP
 #define R4(a,b,c,d) {a,b,c,d}
 #define E4 {NP,NP,NP,NP}
@@ -12,8 +14,9 @@ const stab_t STABS[ST_NTAB] = {
     {"OSC", 3, SPIC_OSC, {R4(PI_VA_WAVE,PI_VA_PULSEW,PI_VA_DETUNE,PI_VA_STACK),
                           R4(PI_VA_SYNC,PI_VA_SUB,PI_VA_LEVEL,PI_VA_DROP),
                           R4(PI_OCT,NP,NP,NP)}},
-    {"FM", 2, SPIC_FM, {R4(PI_FM_RATIO,PI_FM_INDEX,PI_FM_FDBK,PI_FM_WAVE),
-                        R4(PI_FM_DETUNE,PI_FM_MODLVL,PI_FM_4OP,PI_FM_LEVEL), E4}},
+    {"OSC2", 3, SPIC_FM, {R4(PI_OSC2_ENG,NP,NP,NP),
+                          R4(PI_FM_RATIO,PI_FM_INDEX,PI_FM_FDBK,PI_FM_WAVE),
+                          R4(PI_FM_DETUNE,PI_FM_MODLVL,PI_FM_4OP,PI_FM_LEVEL)}},
     {"NOISE", 1, SPIC_NOISE, {R4(PI_NZ_TYPE,PI_NZ_TONE,PI_NZ_LPCUT,PI_NZ_LEVEL), E4, E4}},
     {"MIX", 2, SPIC_MIX, {R4(PI_MIX_VA,PI_MIX_FM,PI_MIX_NZ,PI_MIX_MASTER),
                           R4(PI_MIX_COMBINE,PI_MIX_CAMT,PI_MIX_DRIVE,PI_MIX_WIDTH), E4}},
@@ -25,9 +28,10 @@ const stab_t STABS[ST_NTAB] = {
                              R4(PI_FEG_DEPTH,NP,NP,NP), E4}},
     {"MENV", 2, SPIC_ENV_M, {R4(PI_MEG_A,PI_MEG_D,PI_MEG_S,PI_MEG_R),
                              R4(PI_MEG_DEPTH,NP,NP,NP), E4}},
-    {"LFO", 3, SPIC_LFO, {R4(PI_PLFO_WAVE,PI_PLFO_RATE,PI_PLFO_DEPTH,PI_PLFO_DEST),
+    {"LFO", 4, SPIC_LFO, {R4(PI_PLFO_WAVE,PI_PLFO_RATE,PI_PLFO_DEPTH,PI_PLFO_DEST),
                           R4(PI_ALFO_WAVE,PI_ALFO_RATE,PI_ALFO_DEPTH,PI_ALFO_DEST),
-                          R4(PI_FLFO_WAVE,PI_FLFO_RATE,PI_FLFO_DEPTH,PI_FLFO_DEST)}},
+                          R4(PI_FLFO_WAVE,PI_FLFO_RATE,PI_FLFO_DEPTH,PI_FLFO_DEST),
+                          R4(PI_MLFO_WAVE,PI_MLFO_RATE,PI_MLFO_DEPTH,PI_MLFO_DEST)}},
     {"OUT", 1, SPIC_OUT, {R4(PI_RND_PITCH,PI_RND_SECS,PI_RND_NAME,NP), E4, E4}},
     {"PRESET", 1, SPIC_PRE, {E4}},
 };
@@ -49,6 +53,7 @@ const char PLAB[ST_NPARAM][5] = {
     [PI_PLFO_WAVE]="WAVE",[PI_PLFO_RATE]="RATE",[PI_PLFO_DEPTH]="DEP",[PI_PLFO_DEST]="DEST",
     [PI_ALFO_WAVE]="WAVE",[PI_ALFO_RATE]="RATE",[PI_ALFO_DEPTH]="DEP",[PI_ALFO_DEST]="DEST",
     [PI_FLFO_WAVE]="WAVE",[PI_FLFO_RATE]="RATE",[PI_FLFO_DEPTH]="DEP",[PI_FLFO_DEST]="DEST",[PI_OCT]="OCT",
+    [PI_MLFO_WAVE]="WAVE",[PI_MLFO_RATE]="RATE",[PI_MLFO_DEPTH]="DEP",[PI_MLFO_DEST]="DEST",[PI_OSC2_ENG]="ENG",
     [PI_DNA_SAVE]="A",[PI_DNA_LOAD]="B",[PI_DNA_BRDA]="C",[PI_DNA_BRDB]="D",
     [PI_DNA_MUTATE]="X",[PI_DNA_EVOLVE]="Y",[PI_DNA_SEED]="MODE",
     [PI_RND_PITCH]="PTCH",[PI_RND_SECS]="LEN",[PI_RND_NAME]="QUAL",
@@ -73,6 +78,8 @@ const pmeta_t PMETA[ST_NPARAM] = {
     [PI_PLFO_WAVE]={K_ENUM,6},[PI_PLFO_RATE]={K_LFORATE,0},[PI_PLFO_DEPTH]={K_PCT,0},[PI_PLFO_DEST]={K_ENUM,8},
     [PI_ALFO_WAVE]={K_ENUM,6},[PI_ALFO_RATE]={K_LFORATE,0},[PI_ALFO_DEPTH]={K_PCT,0},[PI_ALFO_DEST]={K_ENUM,8},
     [PI_FLFO_WAVE]={K_ENUM,6},[PI_FLFO_RATE]={K_LFORATE,0},[PI_FLFO_DEPTH]={K_PCT,0},[PI_FLFO_DEST]={K_ENUM,8},[PI_OCT]={K_ENUM,11},
+    [PI_MLFO_WAVE]={K_ENUM,6},[PI_MLFO_RATE]={K_LFORATE,0},[PI_MLFO_DEPTH]={K_PCT,0},[PI_MLFO_DEST]={K_ENUM,8},
+    [PI_OSC2_ENG]={K_ENUM,16},
     [PI_DNA_SAVE]={K_SLOT,0},[PI_DNA_LOAD]={K_SLOT,0},[PI_DNA_BRDA]={K_SLOT,0},[PI_DNA_BRDB]={K_SLOT,0},
     [PI_DNA_MUTATE]={K_PCT,0},[PI_DNA_EVOLVE]={K_PCT,0},[PI_DNA_SEED]={K_ENUM,9},
     [PI_RND_PITCH]={K_NOTE,0},[PI_RND_SECS]={K_SEC,0},[PI_RND_NAME]={K_ENUM,10},
@@ -90,7 +97,7 @@ static const char *const N_FILT[] = {"LP12", "LP24", "BP12", "BP24", "HP12", "HP
 static const char *const N_COMB[] = {"SUM", "FOLD", "RING", "AMIX", "XOR", "SYNC", "GATE", "FLIP", "WARP"};
 static const char *const N_LFOW[] = {"SIN", "TRI", "SAW", "SQR", "S&H"};
 static const char *const N_FMW[] = {"SIN", "SQR"};
-static const char *const N_DEST[] = {"PIT", "AMP", "CUT"};
+static const char *const N_DEST[] = {"PIT", "AMP", "CUT", "MRPH"};
 
 static const char *const N_MODE[] = {"MORPH", "XFADE"};
 static const char *const N_QUAL[] = {"HI", "MID", "LOFI"};
@@ -99,29 +106,68 @@ static const char *const N_OCT[] = {"-3", "-2", "-1", "0", "+1", "+2", "+3"};
 static const char *const N_FOCT[] = {"0", "+1", "+2", "-1", "-2"};
 static const char *const N_VECW[] = {"SIN", "TRI", "SAW", "RND"};
 
-static const struct { const char *const *n; u8 maxv; } ENUMS[14] = {
+static const char *const N_WVMODE[] = {"XFAD", "SPEC", "PM", "FM", "RING", "SYNC", "FOLD", "XOR"};
+static const char *const N_ENG[] = {"FM", "WV"};
+static const char *N_WVW[WV_N_WAVES]; /* filled from the bank on first use */
+
+static const struct { const char *const *n; u8 maxv; } ENUMS[17] = {
     {N_WAVE, 3}, {N_STACK, 3}, {N_RATIO, 2}, {N_NZT, 1}, {N_FILT, 7},
-    {N_COMB, 8}, {N_LFOW, 4}, {N_FMW, 1}, {N_DEST, 2},
+    {N_COMB, 8}, {N_LFOW, 4}, {N_FMW, 1}, {N_DEST, 3},
     {N_MODE, 1}, {N_QUAL, 2}, {N_OCT, 6}, {N_VECW, 3}, {N_FOCT, 4},
+    {N_WVW, WV_N_WAVES - 1}, {N_WVMODE, 7}, {N_ENG, 1},
 };
+
+/* The OSC2 page bytes mean something else in WV mode: labels, kinds and ranges follow. */
+static u8 wv_on(void) { return ms_cfg.osc2_engine == MS_OSC2_WV; }
+
+static pmeta_t pmeta_of(int pi)
+{
+    pmeta_t m = PMETA[pi];
+
+    if (wv_on()) {
+        if (pi == PI_FM_RATIO || pi == PI_FM_WAVE) { m.kind = K_ENUM; m.arg = 14; }
+        else if (pi == PI_FM_MODLVL) { m.kind = K_ENUM; m.arg = 15; }
+        else if (pi == PI_FM_INDEX) { m.kind = K_PCT; m.arg = 0; }
+    }
+    return m;
+}
+
+/* Knob label: WV renames the OSC2 knobs, and the MIX row follows the engine. */
+const char *synth_plab(int pi)
+{
+    static const char wv[ST_NPARAM][5] = {
+        [PI_FM_RATIO]="WAVA",[PI_FM_INDEX]="MORF",[PI_FM_FDBK]="WARP",[PI_FM_WAVE]="WAVB",
+        [PI_FM_DETUNE]="DET",[PI_FM_MODLVL]="MODE",[PI_FM_4OP]="OCTB",[PI_MIX_FM]="WV",
+    };
+
+    if (pi < 0 || pi >= (int)ST_NPARAM) return "";
+    if (wv_on() && wv[pi][0]) return wv[pi];
+    return PLAB[pi];
+}
 
 void synth_val_text(char *s, int pi, u8 v)
 {
     Knob k;
     u8 kind;
+    pmeta_t pm;
+    u32 w;
 
     s[0] = 0;
     if (pi < 0 || pi >= (int)ST_NPARAM) return;
-    kind = PMETA[pi].kind;
+    for (w = 0; w < WV_N_WAVES; w++) {
+        N_WVW[w] = wv_bank_name(w);
+    }
+    pm = pmeta_of(pi);
+    kind = pm.kind;
     k.label = 0; k.idx = (u8)pi; k.kind = kind; k.maxv = 127; k.minv = 0;
     k.ms_scale = 0; k.names = 0;
     if (kind == K_ENUM) {
-        u8 a = PMETA[pi].arg;
+        u8 a = pm.arg;
         k.names = ENUMS[a].n;
         k.maxv = ENUMS[a].maxv;
         if (v > k.maxv) v = k.maxv;
     } else if (kind == K_MS) {
-        k.ms_scale = PMETA[pi].arg;
+        k.ms_scale = pm.arg;
     } else if (kind == K_SLOT) {
         v &= 7u;
     }
@@ -133,9 +179,9 @@ u8 synth_pmax(int pi)
     u8 k;
 
     if (pi < 0 || pi >= (int)ST_NPARAM) return 0; /* B-m6 */
-    k = PMETA[pi].kind;
+    k = pmeta_of(pi).kind;
 
-    if (k == K_ENUM) return ENUMS[PMETA[pi].arg].maxv;
+    if (k == K_ENUM) return ENUMS[pmeta_of(pi).arg].maxv;
     if (k == K_SLOT) return 7;
     if (k == K_ONOFF) return 1;
     return 127;
@@ -146,7 +192,14 @@ u8 synth_is_stepped(int pi)
     u8 k;
 
     if (pi < 0 || pi >= (int)ST_NPARAM) return 0;
-    k = PMETA[pi].kind;
+    k = pmeta_of(pi).kind;
 
     return k == K_ENUM || k == K_ONOFF;
+}
+
+/* Kind of a param under the live engine (MODE steps by one in WV, not by acceleration). */
+u8 synth_pkind(int pi)
+{
+    if (pi < 0 || pi >= (int)ST_NPARAM) return 0;
+    return pmeta_of(pi).kind;
 }

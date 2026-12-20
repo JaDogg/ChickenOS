@@ -4,6 +4,7 @@
 #include "ui_gfx.h"
 #include "ui_layout.h"
 #include "ui_pics.h"
+#include "wv_bank.h"
 
 static const signed char SIN_Q[33] = {
     0, 3, 6, 8, 11, 13, 15, 17, 19, 21, 22, 24, 25, 26, 27, 28, 28, 28, 28, 28,
@@ -61,6 +62,23 @@ static void plot_wave(u8 wave, u8 pw, u8 g, u32 fm)
     }
 }
 
+/* WV: one cycle of a bank wave (int16 / 1024 = +-32 px at full scale). */
+static void plot_bank(u8 idx, u8 g)
+{
+    const int16_t *w = wv_bank_wave(idx);
+    int x;
+    int px = 2;
+    int py = UI_PIC_MID;
+
+    for (x = 0; x <= 120; x += 2) {
+        int y = pic_y(UI_PIC_MID - (int)w[((u32)x * 512u / 121u) & 511u] / 1280);
+
+        gfx_line(px, py, x + 2, y, g);
+        px = x + 2;
+        py = y;
+    }
+}
+
 /* One tall bar sitting above knob column col, so it lines up with its knob. */
 static void bar(int col, u8 val, const char *name, UiTextFn text, void *canvas)
 {
@@ -102,6 +120,11 @@ void ui_draw_picture(u8 pic, UiTextFn text, void *canvas)
         plot_wave(ms_cfg.va_wave, ms_cfg.va_pulsew, 15, 0);
         break;
     case PIC_FM:
+        if (ms_cfg.osc2_engine == MS_OSC2_WV) {
+            plot_bank(ms_cfg.wv_wave_a, 15);
+            plot_bank(ms_cfg.wv_wave_b, 6);
+            break;
+        }
         plot_wave(MS_WAVE_SINE, 64, 15, (u32)ms_cfg.fm_ratio + 1u);
         break;
     case PIC_NOISE:

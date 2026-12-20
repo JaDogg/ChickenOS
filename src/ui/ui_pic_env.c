@@ -13,6 +13,8 @@ void pic_env(const u8 *c, int a_pi, int focus_col)
     int xr = t_px(ms_param_ms(a_pi + 3, c[a_pi + 3]));
     int ys = GY1 - (c[a_pi + 2] * (GY1 - GY0 - 4) / 127);
     int x0 = GX0, x1 = x0 + iabs(xa), x2 = x1 + iabs(xd), x3 = GX1 - iabs(xr) - 1, x4 = GX1 - 1;
+    if (x2 > x4 - 9) x2 = x4 - 9;                          /* keep the plateau on screen */
+    if (x1 > x2) x1 = x2;
     if (x3 < x2 + 8) x3 = x2 + 8;                          /* sustain plateau min 8 px */
     graph_frame();
     gfx_line(x0, GY1, x1, GY0 + 2, focus_col == 0 ? G_HI : G_MID);

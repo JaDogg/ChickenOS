@@ -111,7 +111,8 @@ static void get_name(u8 *name9, const u8 *in)
 
 static u8 clamp_param(u32 i, u8 v)
 {
-    u8 hi = ui_synth_pmax((u8)i);
+    /* Wave/mode picks mean different things per engine; the voice wraps them, so take any byte. */
+    u8 hi = (i == PI_FM_RATIO || i == PI_FM_WAVE || i == PI_FM_MODLVL) ? 127u : ui_synth_pmax((u8)i);
 
     return v > hi ? hi : v;
 }

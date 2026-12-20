@@ -111,6 +111,8 @@ static void change_by(int d, unsigned by)
     case F_STYLE:
         if (cfg.part == GP_CHORDS) {
             cfg.style = (u8)wrap(cfg.style, d, GS_CHORD_N);
+        } else if (cfg.part == GP_BASS) {
+            cfg.style = (u8)wrap(cfg.style, d, GB_N);
         } else if (cfg.part == GP_SUPPORT) {
             cfg.style = (u8)wrap(cfg.style, d, GU_N);
         }

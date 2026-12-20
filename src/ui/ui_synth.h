@@ -14,6 +14,7 @@ void ui_synth_draw(void *canvas, u8 tab, u8 sub, UiTextFn text);
 u8 ui_synth_focus(void);
 u8 ui_synth_npage(u8 tab);
 u8 ui_synth_pmax(u8 pi);
+u8 synth_bar127(u8 pi, u8 v);   /* knob bar fill 0..127 */
 void ui_synth_knob(u8 tab, u8 page, u8 enc, int delta);
 void ui_synth_screen_key(u32 bit);
 void ui_synth_value_turn(int delta);

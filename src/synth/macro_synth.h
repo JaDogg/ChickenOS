@@ -82,7 +82,10 @@ enum { MS_WAVE_SAW = 0, MS_WAVE_PULSE, MS_WAVE_TRI, MS_WAVE_SINE };
 enum { MS_LFO_SINE = 0, MS_LFO_TRI, MS_LFO_SAW, MS_LFO_SQR, MS_LFO_NOISE };
 
 /* --- LFO destinations --- */
-enum { MS_LFO_DEST_PITCH = 0, MS_LFO_DEST_AMP, MS_LFO_DEST_CUTOFF };
+enum { MS_LFO_DEST_PITCH = 0, MS_LFO_DEST_AMP, MS_LFO_DEST_CUTOFF, MS_LFO_DEST_MORPH };
+
+/* --- OSC2 engine: the FM page bytes read as FM, or as WV (wavetable) --- */
+enum { MS_OSC2_FM = 0, MS_OSC2_WV = 1 };
 
 /* --- the config: one flat 0-127 space, grouped by page --- */
 typedef struct {
@@ -144,8 +147,10 @@ typedef struct {
     u8 plfo_wave, plfo_rate, plfo_depth, plfo_dest;
     u8 alfo_wave, alfo_rate, alfo_depth, alfo_dest;
     u8 flfo_wave, flfo_rate, flfo_depth, flfo_dest;
+    u8 mlfo_wave, mlfo_rate, mlfo_depth, mlfo_dest; /* MLFO: WV morph / FM index */
     /* OSC page 3 */
     u8 oct;        /* 0-6: octave shift -3..+3, 3 = none (applied to the played note) */
+    u8 osc2_engine; /* 0 FM, 1 WV: how the fm_* bytes below are read */
     /* DNA pages */
     u8 dna_save;   /* slot to save the live config to */
     u8 dna_load;   /* slot to load into the live config */
@@ -167,8 +172,18 @@ typedef struct {
     u8 vec_ywave;
 } ms_config_t;
 
+/* WV aliases: same bytes as the fm_* fields (ms_config_t keeps one field per byte). */
+#define wv_wave_a fm_ratio  /* 0-23 */
+#define wv_wave_b fm_wave   /* 0-23 */
+#define wv_morph  fm_index  /* 0-127: A to B */
+#define wv_mode   fm_modlvl /* morph mechanism, wrapped % 8 */
+#define wv_warp   fm_fdbk   /* read-phase bend */
+#define wv_detune fm_detune /* B vs A, cents (64 = centre) */
+#define wv_oct_b  fm_oct    /* B octave vs A: same codes as FOCT */
+#define wv_level  fm_level
+
 /* Number of breedable/mutable parameters: every u8 in the config above. */
-#define MS_PARAM_COUNT 81u
+#define MS_PARAM_COUNT 86u
 
 /* --- render states --- */
 enum {
@@ -206,7 +221,15 @@ typedef struct {
     /* LFOs */
     enaga_oscillator plfo, alfo, flfo;
     uint32_t lfo_noise_state;
-    float lfo_hold[3];  /* S&H held values: PLFO/ALFO/FLFO */
+    float lfo_hold[4];  /* S&H held values: PLFO/ALFO/FLFO/MLFO */
+    enaga_oscillator mlfo;
+    float *wv_ca, *wv_cb; /* band-limited cycles of A and B: 512 floats each, in wv_pool */
+    float *wv_cm;       /* SPEC: the spectrally morphed cycle, in wv_pool */
+    u8 wv_mq;           /* MORF step (0..64) wv_cm holds, WV_MQ_NONE if stale */
+    float wv_phb;       /* B phase, turns */
+    u16 wv_hl;          /* harmonic limit the cycles were built for */
+    u8 wv_ia, wv_ib;    /* wave indexes the cycles hold */
+    u8 wv_built;        /* 0 until the first build */
     /* dynamics */
     enaga_compressor comp;
     enaga_dc_blocker dc;
@@ -294,6 +317,8 @@ void ms_slot_save(u8 slot, const ms_config_t *c);
 void ms_slot_load(u8 slot, ms_config_t *c);
 
 /* --- API: voice --- */
+#define MS_WV_SLOTS 12u /* live + 3 vector + 2x4 chord voices */
+void ms_voice_wv_bind(ms_voice_t *v, u32 slot); /* give v its WV cycle buffers */
 void ms_voice_init(ms_voice_t *v, const ms_config_t *c, u8 note, u8 vel);
 void ms_note_on(u8 note, u8 vel);
 void ms_note_off(u8 note);

@@ -5,7 +5,7 @@
 
 #define ST_NP 0xFFu
 #define ST_NTAB 12u
-#define ST_NPARAM 81u
+#define ST_NPARAM 86u
 #define ST_VEC_PRESET_PAGE 4u /* VECTOR tab: engine presets list */
 
 /* tab picture ids (distinct from legacy PIC_*) */
@@ -26,6 +26,8 @@ extern const stab_t STABS[ST_NTAB];
 extern const char PLAB[ST_NPARAM][5];
 extern const pmeta_t PMETA[ST_NPARAM];
 u8 synth_pmax(int pi);
+u8 synth_pkind(int pi);
 u8 synth_is_stepped(int pi);
+const char *synth_plab(int pi);
 void synth_val_text(char *s, int pi, u8 v);
 #endif

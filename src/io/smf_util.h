@@ -22,7 +22,9 @@ u8 su_picked(void);              /* files read so far in this run (0..2) */
 int su_pick(void);
 /* SHIFT / FLIP / HUMANISE edit the loaded file in RAM; call after su_pick() returned 1. */
 int su_shift(int semis, int ticks);              /* 0 ok, else su_status set (range) */
-void su_flip(int horizontal);
+/* FLIP choices: reverse time, reverse pitch order, or time then pitch. */
+enum { SU_FL_LR, SU_FL_UD, SU_FL_BOTH, SU_FL_N };
+void su_flip(int which);
 void su_humanise(unsigned vel, unsigned time, unsigned gate, unsigned seed);
 void su_name_default(void);
 /* 0 = wrote, 1 = overwrite ask, 2 = error. */

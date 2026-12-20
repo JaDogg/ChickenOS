@@ -25,7 +25,8 @@ void pic_lfo(const u8 *c, int base_pi)
 {
     int wave = enum_idx(E_LFOWAVE, c[base_pi]);
     int cyc  = 1 + c[base_pi + 1] * 7 / 127;
-    int amp  = c[base_pi + 2] * 22 / 127;
+    int dep  = base_pi == PI_FLFO_WAVE ? c[PI_FLT_LFOD] : c[base_pi + 2];
+    int amp  = dep * 22 / 127;
     int x, prev = GMID;
     u32 sh = 0x1234567;
 

@@ -155,11 +155,12 @@ int su_shift(int semis, int ticks)
     return rc != SE_OK;
 }
 
-void su_flip(int horizontal)
+void su_flip(int which)
 {
-    if (horizontal) {
+    if (which == SU_FL_LR || which == SU_FL_BOTH) {
         se_flip_h(&song);
-    } else {
+    }
+    if (which == SU_FL_UD || which == SU_FL_BOTH) {
         se_flip_v(&song);
     }
 }

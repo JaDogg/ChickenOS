@@ -17,7 +17,7 @@
 #define PF_VERSION 1u
 #define PF_VEC_VERSION 2u
 #define PF_NAME 8u
-#define PF_ENG_PARAMS 65u                          /* params 0..64 = voice (incl. OCT) */
+#define PF_ENG_PARAMS 70u                          /* params 0..69 = voice (incl. OCT, OSC2 engine) */
 #define PF_VEC_PARAMS (MS_PARAM_COUNT - PF_ENG_PARAMS)
 #define PF_ENG_HDR 6u
 #define PF_ENG_MAX (PF_ENG_HDR + PF_NAME + PF_ENG_PARAMS)

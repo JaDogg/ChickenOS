@@ -241,11 +241,6 @@ static int parse(SeSong *s, Rd *r, unsigned base, unsigned *tempo, unsigned *mas
     return seen ? SE_OK : SE_TRACKS;
 }
 
-static unsigned round_up_bar(unsigned t)
-{
-    return ((t + SE_BAR - 1u) / SE_BAR) * SE_BAR;
-}
-
 int se_load(SeSong *s, se_read_fn rd, void *ctx)
 {
     Rd r;
@@ -273,7 +268,7 @@ int se_load(SeSong *s, se_read_fn rd, void *ctx)
 int se_append(SeSong *s, se_read_fn rd, void *ctx)
 {
     Rd r;
-    unsigned tempo = 0, mask = 0, end = 0, was = s->n, base = round_up_bar(s->end);
+    unsigned tempo = 0, mask = 0, end = 0, was = s->n, base = s->end;
     int rc;
 
     r.fn = rd;
@@ -312,11 +307,8 @@ int se_trim(SeSong *s)
     if (first == 0xFFFFFFFFu) {
         return SE_EMPTY;
     }
-    start = (first / SE_BAR) * SE_BAR;
-    stop = round_up_bar(last);
-    if (stop <= start) {
-        stop = start + SE_BAR;
-    }
+    start = first;
+    stop = last > start ? last : start + 1u;
     for (i = 0; i < s->n; i++) {
         s->ev[i].tick -= start;
     }
@@ -415,6 +407,7 @@ int se_shift(SeSong *s, int semis, int ticks)
     return SE_OK;
 }
 
+/* Invert the melody: mirror INST pitches between the lowest and highest, so rises become falls. */
 void se_flip_v(SeSong *s)
 {
     unsigned i, lo = 255u, hi = 0;

@@ -15,6 +15,7 @@ SECTIONS {
     .data : { *(.data .data.*) } > CODE
     .fardata : { *(.fardata .fardata.*) } > CODE
     .bigdata : { *(.bigdata .bigdata.*) } > RAM
+    .wvdata (NOLOAD) : { *(.wvdata .wvdata.*) } > RAM
     .smfdata (NOLOAD) : { *(.smfdata .smfdata.*) } > SMF
     /* plain statics: garbage on hardware until ensure_init() zeroes them */
     .far (NOLOAD) : {

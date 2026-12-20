@@ -140,6 +140,11 @@ static void vec_blend(void)
     }
 }
 
+static u32 vec_slot_of(u32 j)
+{
+    return vec_set != 0u ? 4u + (vec_set - 1u) * 4u + j : j;
+}
+
 static ms_voice_t *vec_voice(u32 j)
 {
     if (vec_set != 0u) {
@@ -167,9 +172,11 @@ void ms_vec_begin(u8 note, u8 vel, u8 q, u8 live)
     vec_weights();
     if (!vec_xf) {
         vec_blend();
+        ms_voice_wv_bind(vec_voice(0), vec_slot_of(0));
         ms_voice_init(vec_voice(0), &vec_cfg, note, vel);
     } else {
         for (j = 0; j < 4u; j++) {
+            ms_voice_wv_bind(vec_voice(j), vec_slot_of(j));
             ms_voice_init(vec_voice(j), vec_corner(j), note, vel);
         }
     }

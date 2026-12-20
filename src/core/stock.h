@@ -90,6 +90,7 @@ typedef void (*fx_process_fn)(void *self, void *in, void *out, void *key);
 #define SEC_DATA __attribute__((section(".data")))
 #define SEC_SMF  __attribute__((section(".smfdata")))
 #define SEC_BIG  __attribute__((section(".bigdata")))
+#define SEC_WV   __attribute__((section(".wvdata"))) /* RAM, not loaded: rebuilt at note start */
 #define SEC_FAR  __attribute__((section(".far")))
 
 /* Valid OS pointer range (DDR): anything below OS_RAM_BASE is not an OS object */

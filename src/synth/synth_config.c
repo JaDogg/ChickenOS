@@ -160,6 +160,8 @@ void ms_config_defaults(ms_config_t *c)
     c->flfo_rate = 0;
     c->flfo_depth = 0;
     c->flfo_dest = 2;
+    c->mlfo_dest = MS_LFO_DEST_MORPH;
+    c->osc2_engine = MS_OSC2_FM;
     c->dna_save = 0;   /* vector corner A slot */
     c->dna_load = 1;   /* corner B slot */
     c->dna_brda = 2;   /* corner C slot */
@@ -206,7 +208,8 @@ const u16 ms_param_offsets[MS_PARAM_COUNT] = {
     OFF(plfo_wave), OFF(plfo_rate), OFF(plfo_depth), OFF(plfo_dest),
     OFF(alfo_wave), OFF(alfo_rate), OFF(alfo_depth), OFF(alfo_dest),
     OFF(flfo_wave), OFF(flfo_rate), OFF(flfo_depth), OFF(flfo_dest),
-    OFF(oct),
+    OFF(mlfo_wave), OFF(mlfo_rate), OFF(mlfo_depth), OFF(mlfo_dest),
+    OFF(oct), OFF(osc2_engine),
     OFF(dna_save), OFF(dna_load), OFF(dna_brda), OFF(dna_brdb),
     OFF(dna_mutate), OFF(dna_evolve), OFF(dna_seed),
     OFF(rnd_pitch), OFF(rnd_secs), OFF(rnd_name), OFF(vec_xdepth),
@@ -233,6 +236,10 @@ void ms_breed(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
             v = av;
         }
         MS_PARAM(child, i) = v;
+    }
+    /* The engine switch snaps, never blends: it follows parent A when blending. */
+    if (blend) {
+        child->osc2_engine = a->osc2_engine;
     }
 }
 

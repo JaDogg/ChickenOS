@@ -10,6 +10,11 @@
 #include "core/str.h"
 #include "core/stock.h"
 #include "name_edit.h"
+#include "wv_bank.h"
+#include "wv_dsp.h"
+
+#define WV_MQ_NONE 255u
+#define WV_MQ_STEPS 64u /* SPEC rebuilds the cycle only when MORF moves to another of these steps */
 
 extern u8 synth_is_stepped(int pi);
 extern u8 synth_pmax(int pi);
@@ -86,11 +91,13 @@ static float fm_oct_ratio(u8 v)
 static __attribute__((noinline)) void voice_set_pitch(ms_voice_t *v,
                                                      const ms_config_t *c, float freq)
 {
-    float ratio = c->fm_ratio == 1u ? 2.0f : c->fm_ratio == 2u ? 3.0f : 1.0f;
+    u32 wv = c->osc2_engine == MS_OSC2_WV;
+    /* WV: wave A is the reference pitch (fm_ratio is a wave index there, FOCT is B's octave). */
+    float ratio = wv ? 1.0f : c->fm_ratio == 1u ? 2.0f : c->fm_ratio == 2u ? 3.0f : 1.0f;
 
     v->dt_va = freq * ms_inv_rate;
     v->inv_dt_va = enaga_reciprocal(v->dt_va);
-    v->dt_fm = v->dt_va * fm_oct_ratio(c->fm_oct);
+    v->dt_fm = v->dt_va * (wv ? 1.0f : fm_oct_ratio(c->fm_oct));
     v->dt_mod = v->dt_fm * ratio;
     v->dp_va = phase_inc(v->dt_va);
     v->dp_fm = phase_inc(v->dt_fm);
@@ -108,6 +115,10 @@ static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
     v->fm_car.phase = 0;
     v->fm_mod.phase = 0;
     v->fm_prev = 0.0f;
+    v->wv_phb = 0.0f;
+    v->wv_built = 0;
+    v->wv_mq = WV_MQ_NONE;
+    v->mlfo.phase = 0;
     v->sync_carry = 0.0f;
     v->sub_phase = 0;
     v->sync_osc.phase = 0;
@@ -124,7 +135,7 @@ static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
     v->feg.stage = ENAGA_ENV_ATTACK; v->feg.level = 0.0f;
     v->meg.stage = ENAGA_ENV_ATTACK; v->meg.level = 0.0f;
     v->plfo.phase = 0; v->alfo.phase = 0; v->flfo.phase = 0;
-    v->lfo_hold[0] = 0.0f; v->lfo_hold[1] = 0.0f; v->lfo_hold[2] = 0.0f;
+    v->lfo_hold[0] = 0.0f; v->lfo_hold[1] = 0.0f; v->lfo_hold[2] = 0.0f; v->lfo_hold[3] = 0.0f;
     enaga_compressor_init(&v->comp, ms_rate_f);
     /* Noise seed: clock ticks ^ tempo word ^ note (the V1 seed recipe). */
     v->noise_state = MS_NOISE_SEED ^ (u32)v->note;
@@ -204,23 +215,28 @@ static float lfo_value(ms_voice_t *v, u8 wave, u32 which, float phase, u8 wrappe
 /* Step the three LFO phases by n samples (32-bit phase wraps by itself);
  * returns their values. */
 static void lfo_step(ms_voice_t *v, const ms_config_t *c, u32 n,
-                     float *plfo, float *alfo, float *flfo)
+                     float *plfo, float *alfo, float *flfo, float *mlfo)
 {
     float bpm = 120.0f; /* D-tmp-1: project tempo word when pinned */
     float beats_per_sec = bpm * 0.0166666667f;
     float dt_p = lfo_beats[c->plfo_rate >> 4] * beats_per_sec * ms_inv_rate;
     float dt_a = lfo_beats[c->alfo_rate >> 4] * beats_per_sec * ms_inv_rate;
     float dt_f = lfo_beats[c->flfo_rate >> 4] * beats_per_sec * ms_inv_rate;
+    float dt_m = lfo_beats[c->mlfo_rate >> 4] * beats_per_sec * ms_inv_rate;
     u32 old_p = v->plfo.phase, old_a = v->alfo.phase, old_f = v->flfo.phase;
+    u32 old_m = v->mlfo.phase;
     v->plfo.phase += (u32)(i32)(dt_p * (float)n * 4294967296.0f);
     v->alfo.phase += (u32)(i32)(dt_a * (float)n * 4294967296.0f);
     v->flfo.phase += (u32)(i32)(dt_f * (float)n * 4294967296.0f);
+    v->mlfo.phase += (u32)(i32)(dt_m * (float)n * 4294967296.0f);
     *plfo = lfo_value(v, c->plfo_wave, 0, enaga_unipolar(v->plfo.phase),
                       (u8)(v->plfo.phase < old_p));
     *alfo = lfo_value(v, c->alfo_wave, 1, enaga_unipolar(v->alfo.phase),
                       (u8)(v->alfo.phase < old_a));
     *flfo = lfo_value(v, c->flfo_wave, 2, enaga_unipolar(v->flfo.phase),
                       (u8)(v->flfo.phase < old_f));
+    *mlfo = lfo_value(v, c->mlfo_wave, 3, enaga_unipolar(v->mlfo.phase),
+                      (u8)(v->mlfo.phase < old_m));
 }
 
 static float dc_rate, dc_coef; /* redone when the sample rate changes */
@@ -274,6 +290,78 @@ static float env_split_advance(enaga_envelope *e, const enaga_envelope_shape *s,
     return e->level;
 }
 
+
+/* WV engine: wave A is the pitch reference, B has its own octave and detune.
+ * The cycles are band-limited at note start, and again when the wave picks change. */
+static float wv_pool[MS_WV_SLOTS][3][WV_LEN] SEC_WV;
+
+void ms_voice_wv_bind(ms_voice_t *v, u32 slot)
+{
+    slot %= MS_WV_SLOTS;
+    v->wv_ca = wv_pool[slot][0];
+    v->wv_cb = wv_pool[slot][1];
+    v->wv_cm = wv_pool[slot][2];
+}
+
+static void wv_prepare(ms_voice_t *v, const ms_config_t *c)
+{
+    if (!v->wv_ca) {
+        ms_voice_wv_bind(v, 0u); /* unbound (host tests): the live slot */
+    }
+    u8 ia = (u8)(c->wv_wave_a % WV_N_WAVES);
+    u8 ib = (u8)(c->wv_wave_b % WV_N_WAVES);
+
+    if (!v->wv_built || v->wv_ia != ia || v->wv_ib != ib) {
+        /* Highest partial below Nyquist for the top pitch this note can reach
+         * (B up two octaves + detune; a pitch drop adds up to 48 semitones). */
+        float top = note_freq(v->note) * 4.0f * 1.03f * (c->va_drop > 0u ? 16.0f : 1.0f);
+        int hl = (int)(0.5f * ms_rate_f * enaga_reciprocal(top));
+
+        hl = hl < 1 ? 1 : hl > 255 ? 255 : hl;
+        wv_band_limit(v->wv_ca, wv_bank_wave(ia), hl);
+        wv_band_limit(v->wv_cb, wv_bank_wave(ib), hl);
+        v->wv_hl = (u16)hl;
+        v->wv_ia = ia;
+        v->wv_ib = ib;
+        v->wv_built = 1;
+        v->wv_mq = WV_MQ_NONE;
+    }
+}
+
+/* m samples of the WV oscillator into sub_fm (the FM slot of the mix). `morph` is 0-1. */
+static void wv_render(ms_voice_t *v, const ms_config_t *c, u32 m, float morph)
+{
+    float level = knob01(c->wv_level);
+    float warp = knob01(c->wv_warp);
+    float dA = v->dt_fm;
+    float dB = dA * fm_oct_ratio(c->wv_oct_b) * enaga_semitones(detune_semi(c->wv_detune));
+    int mode = (int)(c->wv_mode % WV_N_MODES);
+    u32 i;
+
+    const float *cyc_a;
+
+    wv_prepare(v, c);
+    cyc_a = v->wv_ca;
+    if (mode == WV_SPEC) {
+        u8 q = (u8)(morph * (float)WV_MQ_STEPS + 0.5f);
+
+        q = q > WV_MQ_STEPS ? (u8)WV_MQ_STEPS : q;
+        if (v->wv_mq != q) {
+            wv_spec_morph(v->wv_cm, v->wv_ca, v->wv_cb, (float)q * (1.0f / (float)WV_MQ_STEPS), v->wv_hl);
+            v->wv_mq = q;
+        }
+        cyc_a = v->wv_cm;
+    }
+    for (i = 0; i < m; i++) {
+        float phA = (float)(v->fm_car.phase >> 8) * (1.0f / 16777216.0f);
+
+        sub_fm[i] = wv_sample(cyc_a, v->wv_cb, mode, morph, warp, &phA, dA,
+                              &v->wv_phb, dB) * level;
+        v->fm_car.phase += v->dp_fm; /* the VA SYNC combine still follows this carrier */
+        v->fm_mod.phase += v->dp_mod;
+    }
+}
+
 /* Render one 1024-frame sub-block of the voice. Larger n is chunked
  * internally. `out` receives the mono float result; it must be sub_work
  * itself or a buffer that does not alias the sub_* scratch buffers.
@@ -289,7 +377,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         u32 rel_at = 0xFFFFFFFFu;
         float va_dt, va_inv_dt, va_level, va_width;
         float fm_index, fm_level, nz_level;
-        float plfo_v, alfo_v, flfo_v;
+        float plfo_v, alfo_v, flfo_v, mlfo_v;
         float feg_level, meg_level, cut_hz, q;
         float g, k, a1;
         float master, vel_scale;
@@ -324,7 +412,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             }
         }
         /* LFOs at control rate (once per sub-block). */
-        lfo_step(v, c, m, &plfo_v, &alfo_v, &flfo_v);
+        lfo_step(v, c, m, &plfo_v, &alfo_v, &flfo_v, &mlfo_v);
         /* FEG / MEG are read as scalars. FOLD also feeds the MEG curve
          * into the carrier (through sub_nz), so it still needs the buffer. */
         feg_level = env_split_advance(&v->feg, &v->feg_s, m, rel_at);
@@ -384,8 +472,18 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             }
         }
         /* --- FM (per-sample, V1's loop, generalised) --- */
-        fm_index = knob01(c->fm_index) * 8.0f;
+        fm_index = knob01(c->fm_index);
         fm_level = knob01(c->fm_level);
+        /* MLFO drives the FM index (FM) or the morph (WV); MEG also drives the morph. */
+        fm_index += mlfo_v * knob01(c->mlfo_depth);
+        if (c->osc2_engine == MS_OSC2_WV) {
+            fm_index += meg_level * ((float)((int)c->meg_depth - 64) * (1.0f / 63.0f));
+        }
+        fm_index = fm_index < 0.0f ? 0.0f : fm_index > 1.0f ? 1.0f : fm_index;
+        if (c->osc2_engine == MS_OSC2_WV) {
+            wv_render(v, c, m, fm_index);
+        } else {
+        fm_index *= 8.0f;
         {
             float mod_lvl = knob01(c->fm_modlvl);
             float fdbk = knob01(c->fm_fdbk) * 0.9f;
@@ -415,6 +513,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                 v->fm_prev = enaga_sin_turns(enaga_unipolar(v->fm_car.phase));
                 sub_fm[i] = v->fm_prev * fm_level;
             }
+        }
         }
         /* --- NOISE --- */
         nz_level = knob01(c->nz_level);

@@ -10,6 +10,8 @@
 enum { GP_CHORDS = 0, GP_BASS, GP_MELODY, GP_SUPPORT, GP_N };
 /* chord styles */
 enum { GS_BLOCK = 0, GS_STRUM, GS_PULSE, GS_CHORD_N };
+/* bass styles: ROOT = the DENS root pattern, then moving lines */
+enum { GB_ROOT = 0, GB_OCTAVE, GB_WALK, GB_FUNK, GB_ARP, GB_N };
 /* support styles */
 enum { GU_UP = 0, GU_DOWN, GU_UPDOWN, GU_RANDOM, GU_PAD, GU_N };
 
@@ -18,7 +20,7 @@ enum { GU_UP = 0, GU_DOWN, GU_UPDOWN, GU_RANDOM, GU_PAD, GU_N };
 
 typedef struct {
     unsigned char part;     /* GP_* */
-    unsigned char style;    /* GS_* for chords, GU_* for support, else ignored */
+    unsigned char style;    /* GS_* chords, GB_* bass, GU_* support, else ignored */
     unsigned char root;     /* 0..11, C = 0 */
     unsigned char scale;    /* 0..GEN_SCALES-1 */
     unsigned char prog;     /* 0..GEN_PROGS-1 */

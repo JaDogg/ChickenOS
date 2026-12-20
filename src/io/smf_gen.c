@@ -36,6 +36,7 @@ static const unsigned char PROG_DEG[GEN_PROGS - 1u][4] = {
 };
 static const char *const PART_NAME[GP_N] = {"CHORDS", "BASS", "MELODY", "SUPPORT"};
 static const char *const CHORD_STYLE[GS_CHORD_N] = {"BLOCK", "STRUM", "PULSE"};
+static const char *const BASS_STYLE[GB_N] = {"ROOT", "OCTAVE", "WALK", "FUNK", "ARP"};
 static const char *const SUP_STYLE[GU_N] = {"ARP UP", "ARP DOWN", "ARP UPDN", "ARP RND", "PAD"};
 
 /* onset masks for one bar of 16 steps (bit n = step n), 3 per density */
@@ -51,6 +52,9 @@ const char *gen_style_name(unsigned part, unsigned style)
 {
     if (part == GP_CHORDS) {
         return CHORD_STYLE[style % GS_CHORD_N];
+    }
+    if (part == GP_BASS) {
+        return BASS_STYLE[style % GB_N];
     }
     return part == GP_SUPPORT ? SUP_STYLE[style % GU_N] : "-";
 }
@@ -241,6 +245,73 @@ static void part_chords(G *g, unsigned prog)
     }
 }
 
+/* 16-step onset masks for FUNK, one per density */
+static const unsigned short FUNK_MASK[4] = {0x0401, 0x0449, 0x2549, 0x4DCD};
+static const unsigned char FUNK_UP[8] = {0, 0, 12, 0, 7, 0, 12, 0};
+static const unsigned char ARP_A[4] = {0, 7, 12, 7};
+static const unsigned char ARP_B[8] = {0, 12, 7, 12, 0, 7, 12, 7};
+
+/* One bar of a moving bass line. root is 24..35; below is the pitch one scale step under the next bar's root. */
+static void bass_line(G *g, unsigned style, unsigned b0, unsigned root, unsigned below, unsigned t3, unsigned t5)
+{
+    unsigned dens = g->c->density, n, k, len;
+
+    if (style == GB_OCTAVE) {
+        n = 2u << (dens - 1u);
+        len = SE_BAR / n;
+        for (k = 0; k < n; k++) {
+            emit(g, b0 + k * len, len - (len > 12u ? 6u : 3u), root + ((k & 1u) ? 12u : 0u), k == 0u ? 104u : 90u, 1);
+        }
+    } else if (style == GB_WALK) {
+        static const unsigned char line8[8] = {0, 1, 2, 3, 2, 1, 2, 1};
+        unsigned tone[4];
+
+        tone[0] = root;
+        tone[1] = root + t3;
+        tone[2] = root + t5;
+        tone[3] = root + 12u;
+        n = dens == 1u ? 2u : (dens == 2u ? 4u : (dens == 3u ? 8u : 16u));
+        len = SE_BAR / n;
+        for (k = 0; k < n; k++) {
+            unsigned pitch;
+
+            if (k == n - 1u) {
+                pitch = below;                          /* lead into the next chord from below */
+            } else if (n == 2u) {
+                pitch = tone[k ? 2 : 0];
+            } else if (n == 4u) {
+                pitch = tone[k];
+            } else {
+                pitch = tone[line8[k % 8u]];
+            }
+            emit(g, b0 + k * len, len - (len > 12u ? 6u : 3u), pitch, k == 0u ? 104u : 90u, 1);
+        }
+    } else if (style == GB_FUNK) {
+        unsigned mask = FUNK_MASK[dens - 1u], step, hit = 0;
+
+        for (step = 0; step < 16u; step++) {
+            if (mask & (1u << step)) {
+                unsigned nx = step + 1u, gap, up = FUNK_UP[hit % 8u];
+
+                while (nx < 16u && !(mask & (1u << nx))) {
+                    nx++;
+                }
+                gap = nx - step > 3u ? 3u : nx - step;
+                emit(g, b0 + step * STEP, gap * STEP - 4u, root + up, step == 0u ? 108u : (up ? 96u : 88u), 1);
+                hit++;
+            }
+        }
+    } else {
+        n = dens == 1u ? 4u : (dens == 2u ? 8u : 16u);
+        len = SE_BAR / n;
+        for (k = 0; k < n; k++) {
+            unsigned up = dens == 4u ? ARP_B[k % 8u] : ARP_A[k % 4u];
+
+            emit(g, b0 + k * len, len - (len > 12u ? 6u : 3u), root + up, (k & 3u) == 0u ? 104u : 88u, 1);
+        }
+    }
+}
+
 static void part_bass(G *g, unsigned prog)
 {
     const GenCfg *c = g->c;
@@ -252,7 +323,15 @@ static void part_bass(G *g, unsigned prog)
         unsigned root = 24u + (c->root + iv[d % 7u]) % 12u;
         unsigned b0 = bar * SE_BAR;
 
-        if (c->density == 1u) {
+        if (c->style % GB_N != GB_ROOT) {
+            unsigned dn = chord_degree(c, prog, (bar + 1u) % c->bars);
+            unsigned next = 24u + (c->root + iv[dn % 7u]) % 12u;
+            unsigned below = next - (iv[dn % 7u] + 12u - iv[(dn + 6u) % 7u]) % 12u;
+            unsigned t3 = (iv[(d + 2u) % 7u] + 12u - iv[d % 7u]) % 12u;
+            unsigned t5 = (iv[(d + 4u) % 7u] + 12u - iv[d % 7u]) % 12u;
+
+            bass_line(g, c->style % GB_N, b0, root, below, t3, t5);
+        } else if (c->density == 1u) {
             emit(g, b0, SE_BAR - 6u, root, 100, 1);
         } else if (c->density == 2u) {
             emit(g, b0, 2u * BEAT - 4u, root, 104, 1);

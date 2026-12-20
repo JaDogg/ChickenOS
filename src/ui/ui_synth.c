@@ -19,10 +19,24 @@ static u8 shared_param(u8 pi)
     return pi;
 }
 
-/* LFO DEST is a label: each page has a fixed target. */
+/* LFO DEST is a label: each page has a fixed target (PIT, AMP, CUT, MRPH). */
 static u8 is_dest(u8 pi)
 {
-    return pi == PI_PLFO_DEST || pi == PI_ALFO_DEST || pi == PI_FLFO_DEST;
+    return pi == PI_PLFO_DEST || pi == PI_ALFO_DEST || pi == PI_FLFO_DEST || pi == PI_MLFO_DEST;
+}
+
+/* Bar fill 0..127: stepped params (enum, slot, on/off) span their own range. */
+u8 synth_bar127(u8 pi, u8 v)
+{
+    u8 mx = synth_pmax(pi);
+
+    if (mx >= 127u || mx == 0u) {
+        return v > 127u ? 127u : v;
+    }
+    if (v > mx) {
+        v = mx;
+    }
+    return (u8)((u32)v * 127u / mx);
 }
 
 static const char *slot_lbl[8];
@@ -197,7 +211,7 @@ void ui_synth_draw(void *canvas, u8 tab, u8 page, UiTextFn text)
         /* On the LFO tab the page number is the target: PIT, AMP, CUT. */
         v = is_dest(pi) ? page : MS_PARAM(&ms_cfg, shared_param(pi));
         synth_val_text(val, pi, v);
-        ui_knob_col(text, canvas, (int)i, PLAB[pi], val, is_dest(pi) ? 0xFFu : v,
+        ui_knob_col(text, canvas, (int)i, synth_plab(pi), val, is_dest(pi) ? 0xFFu : synth_bar127(pi, v),
                     PMETA[pi].kind == K_SIGNED || PMETA[pi].kind == K_CENTS,
                     i == focus_enc);
     }
@@ -224,7 +238,7 @@ void ui_synth_knob(u8 tab, u8 page, u8 enc, int delta)
     pi = shared_param(pi);
     hi = (int)ui_synth_pmax(pi);
     d = delta > 0 ? 1 : -1;
-    if (PMETA[pi].kind != K_ENUM && PMETA[pi].kind != K_ONOFF) {
+    if (synth_pkind(pi) != K_ENUM && synth_pkind(pi) != K_ONOFF) {
         d = (delta > 3 || delta < -3) ? delta * 4 : delta;
     }
     if (pi == PI_DNA_SAVE || pi == PI_DNA_LOAD || pi == PI_DNA_BRDA || pi == PI_DNA_BRDB) {
