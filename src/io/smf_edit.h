@@ -56,8 +56,8 @@ int se_load(SeSong *s, se_read_fn rd, void *ctx);
  * Both files must have the same tracks and tempo. On error *s is unchanged. */
 int se_append(SeSong *s, se_read_fn rd, void *ctx);
 
-/* Drop the rests at the start and end, rounded out to bar lines: the first note starts in
- * bar one and the last note ends inside the last bar. Rests inside the song stay. */
+/* Drop the rests at the start and end: the first note starts at tick 0 and the song ends at the last
+ * note-off. Rests inside the song stay. */
 int se_trim(SeSong *s);
 
 /* SHIFT: pitch by `semis` (inst track only; drums untouched) and time by `ticks` (all tracks).

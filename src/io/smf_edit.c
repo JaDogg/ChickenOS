@@ -427,8 +427,17 @@ void se_flip_v(SeSong *s)
 
 void se_flip_h(SeSong *s)
 {
+    unsigned short partner[SE_MAX];
     unsigned i;
 
+    /* the old off becomes the new on: hand it the note's velocity (a vel-0 note-on is a note-off) */
+    pair_notes(s, partner);
+    for (i = 0; i < s->n; i++) {
+        if (s->ev[i].kind && partner[i] != NO_PARTNER) {
+            s->ev[partner[i]].vel = s->ev[i].vel;
+            s->ev[i].vel = 0;
+        }
+    }
     for (i = 0; i < s->n; i++) {
         unsigned t = s->ev[i].tick > s->end ? s->end : s->ev[i].tick;
 
@@ -447,6 +456,26 @@ static unsigned hrnd(unsigned *st)
     x ^= x << 5;
     *st = x;
     return x >> 8;
+}
+
+/* True when another note of the same track and pitch starts or ends within 2 ticks of note i (on..off).
+ * A 1-tick nudge of both notes could then overlap them, and the earlier note-off would cut the later note. */
+static int near_same_pitch(const SeSong *s, unsigned i, unsigned part)
+{
+    unsigned k, on = s->ev[i].tick, off = s->ev[part].tick;
+
+    for (k = 0; k < s->n; k++) {
+        if (k == i || k == part || s->ev[k].track != s->ev[i].track || s->ev[k].pitch != s->ev[i].pitch) {
+            continue;
+        }
+        if (!s->ev[k].kind && s->ev[k].tick <= on + 1u && on < s->ev[k].tick + 2u) {
+            return 1;
+        }
+        if (s->ev[k].kind && s->ev[k].tick + 2u > off && s->ev[k].tick <= off + 1u) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 void se_humanise(SeSong *s, unsigned vel, unsigned time, unsigned gate, unsigned seed)
@@ -475,7 +504,7 @@ void se_humanise(SeSong *s, unsigned vel, unsigned time, unsigned gate, unsigned
         on = s->ev[i].tick;
         off = s->ev[partner[i]].tick;
         len = off - on;
-        if (time && (r2 % 100u) < time * 10u) {
+        if (time && (r2 % 100u) < time * 10u && !near_same_pitch(s, i, partner[i])) {
             if ((r4 & 1u) && on + 1u < s->end) {
                 on++;
             } else if (on > 0u) {
