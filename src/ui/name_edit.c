@@ -26,6 +26,7 @@ enum { SP_SHF = 0, SP_DEL, SP_SPACE, SP_OK };
 static u8 gk_row, gk_col, name_shift, name_fs;
 static u8 *ne_buf;
 static u8 *ne_cur;
+static u8 ne_orig[9], ne_orig_cur; /* entry snapshot: CANCEL restores it */
 
 u8 ne_up_ch(u8 c)
 {
@@ -67,10 +68,25 @@ static void bind(u8 *buf, u8 *cur)
     ne_cur = cur;
 }
 
+static void snap_orig(void)
+{
+    u32 i;
+
+    for (i = 0; i < 8u; i++) {
+        ne_orig[i] = ne_buf[i];
+    }
+    ne_orig_cur = (u8)(*ne_cur > 7u ? 0u : *ne_cur);
+}
+
 void name_edit_bind(u8 *buf, u8 *cur, u8 is_filename)
 {
     bind(buf, cur);
     name_fs = is_filename;
+    gk_row = gk_col = name_shift = 0;
+    if (*ne_cur > 7u) {
+        *ne_cur = 0;
+    }
+    snap_orig();
 }
 
 /* usable here: any char, except FAT-illegal ones in filename mode */
@@ -205,8 +221,8 @@ static void grid_move(u32 bit)
 
 static const char *owner_hint(void)
 {
-    return name_owner == 1u ? "OK EXPORT" : name_owner == 5u || name_owner == 8u ? "OK SAVE"
-         : name_owner == 6u ? "OK BOUNCE" : name_owner >= 2u ? "OK DONE" : "OK RENDER";
+    /* the physical OK types a character; the right AUX key (SELR) commits */
+    return name_owner >= 2u && name_owner != 5u && name_owner != 6u && name_owner != 8u ? "SELR:DONE" : "SELR:SAVE";
 }
 
 static void key_cell(void *canvas, int x, int y, int w, const char *s, int on, u8 fg, u8 frame)
@@ -240,7 +256,7 @@ void name_draw(void *canvas)
             ui_text(launcher_text, canvas, line, x + 3, 18, G_HI);
         }
     }
-    if (name_owner < 3u || name_owner >= 5u) {
+    if (name_owner < 3u || name_owner == 5u || name_owner == 6u || name_owner == 8u) {
         ui_text(launcher_text, canvas, name_owner == 1u || name_owner == 8u ? ".mid" : (name_owner == 2u ? ".stk" : ".wav"),
                 8 + 8 * 14 - 26, 32, G_DIM);
     }
@@ -281,6 +297,17 @@ void name_knob(int encoder, int delta)
 
 static void name_finish(u32 bit)
 {
+    u32 i;
+
+    if (bit == KEY_OK && name_empty()) {
+        return; /* never commit an all-blank name */
+    }
+    if (bit == KEY_CANCEL) {
+        for (i = 0; i < 8u; i++) {
+            ne_buf[i] = ne_orig[i];
+        }
+        *ne_cur = ne_orig_cur;
+    }
     if (name_owner == 8u) {
         if (bit == KEY_OK) {
             state = su_commit() == 1 ? S_ASK : su_back;
@@ -334,7 +361,7 @@ static void name_finish(u32 bit)
         }
     } else if (name_owner == 2u) {
         if (bit == KEY_OK || bit == KEY_CANCEL) {
-            kit_dirty = 1;
+            kit_dirty |= bit == KEY_OK;
             state = S_KITCFG;
         }
     } else if (bit == KEY_OK) {
@@ -376,7 +403,7 @@ void name_key(u32 bit)
 {
     ensure_bound();
     if (bit == KEY_CLR && name_empty()) {
-        bit = KEY_CANCEL;
+        bit = KEY_CANCEL; /* CLR is back: empty name leaves */
     }
     if (bit == KEY_UP || bit == KEY_DOWN || bit == KEY_LEFT || bit == KEY_RIGHT) {
         grid_move(bit);
@@ -390,8 +417,10 @@ void name_key(u32 bit)
         name_backspace();
     } else if (bit == KEY_VPRESS) {
         name_shift ^= 1u;
-    } else if (bit == KEY_CLR || bit == KEY_DELETE) {
-        name_clr();
+    } else if (bit == KEY_CLR) {
+        name_backspace();
+    } else if (bit == KEY_DELETE) {
+        name_clr(); /* FUNC+CLR wipes the whole name */
     } else if (bit == KEY_CANCEL) {
         name_finish(bit);
     }
@@ -410,5 +439,6 @@ void edit_name(u8 owner, const u8 *src, u8 is_filename)
     }
     ne_load_pad(ne_buf, ne_cur, src);
     gk_row = gk_col = name_shift = 0;
+    snap_orig();
     state = S_NAME;
 }

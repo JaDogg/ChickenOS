@@ -30,7 +30,7 @@ void ui_list_pick_row(UiTextFn t, void *cv, int y, int sel, int tx, const char *
 void ui_list_kitcfg_row(UiTextFn t, void *cv, int y, int sel, const char *label, const char *value)
 {
     if (sel) {
-        gfx_fill(UI_LIST_MARGIN_X, y, UI_LIST_INNER_W, UI_LIST_ROW_H, G_INV_BG);
+        gfx_fill(UI_LIST_MARGIN_X, y, UI_LIST_INNER_W, UI_LIST_ROW_H11, G_INV_BG);
     }
     ui_text(t, cv, label, 6, y, sel ? G_INV_FG : G_DIM);
     ui_text(t, cv, value, 50, y, sel ? G_INV_FG : G_HI);

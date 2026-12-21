@@ -6,7 +6,7 @@
 #include "preset_file.h"
 #include "synth_factory_presets.h"
 
-#define CHICKEN_BUILD "R40"
+#define CHICKEN_BUILD "R41"
 
 enum {
     S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG,
@@ -83,6 +83,7 @@ void draw_corner(void *canvas);
 void ct_enter(void);
 void ct_key(u32 bit);
 
+const char *skip_state_label(void);
 void draw_skip(void *canvas);
 void skip_key(u32 bit);
 

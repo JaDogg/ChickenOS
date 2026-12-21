@@ -219,17 +219,32 @@ const u16 ms_param_offsets[MS_PARAM_COUNT] = {
 
 /* --- DNA: breed / mutate / slots (our flavour of the Woovebox dnA idea) --- */
 
+static void dna_seed_nz(uint32_t *seed)
+{
+    if (*seed == 0u) {
+        *seed = 0xA5A5A5A5u;
+    }
+}
+
 void ms_breed(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
               u8 blend, uint32_t *seed)
 {
+    const u32 lim = (u32)offsetof(ms_config_t, dna_save);
     u32 i;
+
+    dna_seed_nz(seed);
     for (i = 0; i < MS_PARAM_COUNT; i++) {
+        u32 off = ms_param_offsets[i];
         u8 av = MS_PARAM(a, i);
         u8 bv = MS_PARAM(b, i);
         u8 v;
         if (blend) {
-            /* Average, rounded up when the sum is odd. */
-            v = (u8)(((u32)av + (u32)bv + 1u) >> 1);
+            if (synth_is_stepped((int)i) || off >= lim) {
+                v = av;
+            } else {
+                /* Average, rounded up when the sum is odd. */
+                v = (u8)(((u32)av + (u32)bv + 1u) >> 1);
+            }
         } else if (enaga_xorshift(seed) & 1u) {
             v = bv;
         } else {
@@ -237,16 +252,13 @@ void ms_breed(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
         }
         MS_PARAM(child, i) = v;
     }
-    /* The engine switch snaps, never blends: it follows parent A when blending. */
-    if (blend) {
-        child->osc2_engine = a->osc2_engine;
-    }
 }
 
 /* Walk 1-16 voice params by up to +/-32 (stepped ones by 1). OCT, master
  * level and the vector/render fields are left alone. */
 void ms_mutate(ms_config_t *c, u8 amount, uint32_t *seed)
 {
+    dna_seed_nz(seed);
     u32 n = 1u + ((u32)amount >> 3);
     u32 step_max = 1u + ((u32)amount >> 2);
     u32 k;

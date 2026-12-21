@@ -9,6 +9,7 @@
 
 #define SE_MAX 1536u        /* note events held (on + off) */
 #define SE_BAR 288u         /* ticks in one 4/4 bar at division 72 */
+#define SE_MAX_END 0x40000u /* longest song end / delta accepted (262144 ticks); bigger files are refused */
 
 typedef struct {
     unsigned tick;
@@ -52,7 +53,7 @@ typedef int (*se_read_fn)(void *ctx, unsigned char *dst, unsigned n);
 /* Replace *s with the file. On error *s is empty. Returns SE_OK or an SE_ code. */
 int se_load(SeSong *s, se_read_fn rd, void *ctx);
 
-/* Add a second file after the first: its events are shifted to the next bar line after s->end.
+/* Add a second file after the first: its events are shifted by s->end (no bar rounding).
  * Both files must have the same tracks and tempo. On error *s is unchanged. */
 int se_append(SeSong *s, se_read_fn rd, void *ctx);
 

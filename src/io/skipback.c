@@ -6,6 +6,7 @@
 #include "skipback.h"
 #include "core/stock.h"
 #include "core/str.h"
+#include "core/file_replace.h"
 #include "smf.h"
 #include "macro_synth.h"
 
@@ -46,6 +47,9 @@ unsigned sb_percent(void)
 
 static short to_s16(float f)
 {
+    if (f != f) {
+        f = 0.0f; /* NaN: float->int would be UB */
+    }
     f *= 32767.0f;
     if (f > 32767.0f) {
         f = 32767.0f;
@@ -182,12 +186,14 @@ static u32 write_all(const void *buf, u32 n)
     return ms_file_write(fil, buf, n);
 }
 
+static char tmp_path[48]; /* the file is written here, renamed to path when complete */
+
 static void fail(const char *why)
 {
     if (fil != 0) {
         (void)FILE_CLOSE(fil);
         fil = 0;
-        (void)FILE_UNLINK(path);
+        (void)FILE_UNLINK(tmp_path);
     }
     sbk_status = why;
     sbk_state = SB_HELD; /* the ring is intact: OK retries */
@@ -215,7 +221,9 @@ static int io_open(void *ctx)
 {
     (void)ctx;
     make_dirs();
-    fil = FILE_OPEN(path, FS_MODE_APPEND);
+    file_tmp_path(tmp_path, path);
+    (void)FILE_UNLINK(tmp_path); /* a stale one from a stopped bounce */
+    fil = FILE_OPEN(tmp_path, FS_MODE_APPEND);
     return fil == 0;
 }
 
@@ -228,17 +236,23 @@ static int io_write(void *ctx, const void *p, unsigned n)
 
 static int io_close(void *ctx)
 {
-    u32 r = FILE_CLOSE(fil);
+    u32 r = FILE_SYNC(fil);
+    u32 c = FILE_CLOSE(fil);
+
+    r = r != 0u ? r : c;
 
     (void)ctx;
     fil = 0;
+    if (r == 0u) {
+        r = file_replace(tmp_path, path);
+    }
     return r != 0u;
 }
 
 static void io_remove(void *ctx)
 {
     (void)ctx;
-    (void)FILE_UNLINK(path);
+    (void)FILE_UNLINK(tmp_path);
 }
 
 const BsIo *sb_file_io(const unsigned char *name)
@@ -272,7 +286,9 @@ void sb_save(const unsigned char *name)
         fail("NAME EXISTS");
         return;
     }
-    fil = FILE_OPEN(path, FS_MODE_APPEND);
+    file_tmp_path(tmp_path, path);
+    (void)FILE_UNLINK(tmp_path); /* a stale one from a stopped save */
+    fil = FILE_OPEN(tmp_path, FS_MODE_APPEND);
     if (fil == 0) {
         /* open hides its error code; mkdir of an existing folder shows
          * the file system's state: 8 = fine, 17 = out of memory */
@@ -295,14 +311,26 @@ void sb_save(const unsigned char *name)
     sbk_status = "";
 }
 
+void sb_rehook(void)
+{
+    if (sbk_state == SB_REC || sbk_state == SB_STREAM) {
+        hook();
+    }
+}
+
+void sb_hold_hint(void)
+{
+    if (sbk_state == SB_REC) {
+        sbk_status = "NOTHING YET";
+    }
+}
+
 void sb_step(void)
 {
     u32 n, i, k;
     const u32 *p;
 
-    if (sbk_state == SB_REC || sbk_state == SB_STREAM) {
-        hook();
-    }
+    sb_rehook();
     if (sbk_state != SB_SAVING) {
         return;
     }
@@ -324,9 +352,14 @@ void sb_step(void)
         save_left -= n;
     }
     if (save_left == 0u) {
-        u32 r = FILE_CLOSE(fil);
+        u32 r = FILE_SYNC(fil);
+        u32 c = FILE_CLOSE(fil);
 
+        r = r != 0u ? r : c;
         fil = 0;
+        if (r == 0u) {
+            r = file_replace(tmp_path, path);
+        }
         sbk_status = r ? "CLOSE ERR" : path + sizeof("SmplTrek/Pool/") - 1u;
         sbk_state = r ? SB_HELD : SB_OFF;
     }

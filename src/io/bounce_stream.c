@@ -28,6 +28,9 @@ void bs_header(unsigned char *h, unsigned frames)
 
 static unsigned s16(float f)
 {
+    if (f != f) {
+        f = 0.0f; /* NaN: float->int would be UB */
+    }
     f *= 32767.0f;
     if (f > 32767.0f) {
         f = 32767.0f;

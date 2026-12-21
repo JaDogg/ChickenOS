@@ -11,6 +11,44 @@ static u8 up(u8 c) { return (c >= 'a' && c <= 'z') ? (u8)(c - 32) : c; }
 
 static int is_dir_name(const char *s) { u32 n = str_len(s); return n && s[n - 1u] == '/'; }
 
+static int prefix_eq(const char *s, const char *pfx, u32 pn)
+{
+    u32 i;
+
+    for (i = 0; i < pn; i++) {
+        if (s[i] != pfx[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Keep cwd inside top (prefix match, next char is '/' or end). */
+static void clamp_cwd(FileBrowse *b)
+{
+    u32 tn = str_len(b->top);
+    u32 cn = str_len(b->cwd);
+
+    if (cn < tn || !prefix_eq(b->cwd, b->top, tn)) {
+        ui_str_copy(b->cwd, b->top);
+        return;
+    }
+    if (cn > tn && b->cwd[tn] != '/') {
+        ui_str_copy(b->cwd, b->top);
+    }
+}
+
+static void copy_lim(char *d, u32 cap, const char *s)
+{
+    u32 i = 0;
+
+    while (s[i] && i + 1u < cap) {
+        d[i] = s[i];
+        i++;
+    }
+    d[i] = 0;
+}
+
 /* folders first, then case-blind by name */
 static int before(const char *a, const char *b)
 {
@@ -68,18 +106,10 @@ static int has_ext(const char *s, const char *ext)
     return 1;
 }
 
-static void list(FileBrowse *b)
+static int read_dir(FileBrowse *b)
 {
     u32 k;
 
-    b->count = 0;
-    b->cursor = 0;
-    b->status = "";
-    if (F_OPENDIR(dir_obj, b->cwd) != 0u) {
-        b->status = "NO FOLDER";
-        ui_str_copy(b->cwd, b->top);
-        return;
-    }
     for (k = 0; k < 512u; k++) {
         const char *name = (const char *)info + FI_NAME;
         int dir;
@@ -95,6 +125,23 @@ static void list(FileBrowse *b)
         add(b, name, dir);
     }
     (void)F_CLOSEDIR(dir_obj);
+    return 1;
+}
+
+static void list(FileBrowse *b)
+{
+    clamp_cwd(b);
+    b->count = 0;
+    b->cursor = 0;
+    b->status = "";
+    if (F_OPENDIR(dir_obj, b->cwd) != 0u) {
+        b->status = "NO FOLDER";
+        ui_str_copy(b->cwd, b->top);
+        if (F_OPENDIR(dir_obj, b->cwd) != 0u) {
+            return;
+        }
+    }
+    (void)read_dir(b);
 }
 
 void fb_open(FileBrowse *b, const char *top, const char *start, const char *ext)
@@ -103,7 +150,7 @@ void fb_open(FileBrowse *b, const char *top, const char *start, const char *ext)
     b->ext = ext;
     if (b->magic != 0x46425257u) { /* .smfdata is junk until first use */
         b->magic = 0x46425257u;
-        ui_str_copy(b->cwd, start);
+        copy_lim(b->cwd, FB_PATH, start);
         b->path[0] = 0;
     }
     list(b);
@@ -152,11 +199,11 @@ int fb_enter(FileBrowse *b)
         b->status = "PATH TOO LONG";
         return 0;
     }
-    ui_str_copy(b->path, b->cwd);
+    copy_lim(b->path, FB_PATH, b->cwd);
     b->path[n] = '/';
-    ui_str_copy(b->path + n + 1u, name);
+    copy_lim(b->path + n + 1u, FB_PATH - n - 1u, name);
     if (is_dir_name(name)) {
-        ui_str_copy(b->cwd, b->path);
+        copy_lim(b->cwd, FB_PATH, b->path);
         b->cwd[n + m] = 0; /* drop the trailing '/' */
         list(b);
         return 0;

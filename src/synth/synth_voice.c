@@ -87,6 +87,14 @@ static float fm_oct_ratio(u8 v)
 #define MS_NOISE_SEED (CLOCK_MS ^ NOISE_SRC2)
 #endif
 
+/* Phase increments at or above 0.5 (Nyquist) overflow the oscillator's
+ * float->int phase maths (UB): clamp to just under it. */
+#define DT_MAX 0.49f
+static float dt_clamp(float d)
+{
+    return d > DT_MAX ? DT_MAX : d;
+}
+
 /* Set the oscillator pitch; the FM pair follows the VA frequency. */
 static __attribute__((noinline)) void voice_set_pitch(ms_voice_t *v,
                                                      const ms_config_t *c, float freq)
@@ -95,10 +103,10 @@ static __attribute__((noinline)) void voice_set_pitch(ms_voice_t *v,
     /* WV: wave A is the reference pitch (fm_ratio is a wave index there, FOCT is B's octave). */
     float ratio = wv ? 1.0f : c->fm_ratio == 1u ? 2.0f : c->fm_ratio == 2u ? 3.0f : 1.0f;
 
-    v->dt_va = freq * ms_inv_rate;
+    v->dt_va = dt_clamp(freq * ms_inv_rate);
     v->inv_dt_va = enaga_reciprocal(v->dt_va);
-    v->dt_fm = v->dt_va * (wv ? 1.0f : fm_oct_ratio(c->fm_oct));
-    v->dt_mod = v->dt_fm * ratio;
+    v->dt_fm = dt_clamp(v->dt_va * (wv ? 1.0f : fm_oct_ratio(c->fm_oct)));
+    v->dt_mod = dt_clamp(v->dt_fm * ratio);
     v->dp_va = phase_inc(v->dt_va);
     v->dp_fm = phase_inc(v->dt_fm);
     v->dp_mod = phase_inc(v->dt_mod);
@@ -214,21 +222,35 @@ static float lfo_value(ms_voice_t *v, u8 wave, u32 which, float phase, u8 wrappe
 
 /* Step the three LFO phases by n samples (32-bit phase wraps by itself);
  * returns their values. */
+/* Phase advance for n frames at dt cycles/frame, as a u32 fraction of a cycle.
+ * Whole cycles are dropped first so the float->int cast cannot overflow. */
+static u32 lfo_inc(float dt, u32 n)
+{
+    float cyc = dt * (float)n;
+
+    if (!(cyc >= 0.0f) || cyc > 1.0e6f) {
+        return 0u;
+    }
+    cyc -= (float)(i32)cyc;
+    return (u32)(cyc * 4294967040.0f);
+}
+
 static void lfo_step(ms_voice_t *v, const ms_config_t *c, u32 n,
                      float *plfo, float *alfo, float *flfo, float *mlfo)
 {
     float bpm = 120.0f; /* D-tmp-1: project tempo word when pinned */
     float beats_per_sec = bpm * 0.0166666667f;
-    float dt_p = lfo_beats[c->plfo_rate >> 4] * beats_per_sec * ms_inv_rate;
-    float dt_a = lfo_beats[c->alfo_rate >> 4] * beats_per_sec * ms_inv_rate;
-    float dt_f = lfo_beats[c->flfo_rate >> 4] * beats_per_sec * ms_inv_rate;
-    float dt_m = lfo_beats[c->mlfo_rate >> 4] * beats_per_sec * ms_inv_rate;
+    float dt_p = lfo_beats[(c->plfo_rate >> 4) & 7u] * beats_per_sec * ms_inv_rate;
+    float dt_a = lfo_beats[(c->alfo_rate >> 4) & 7u] * beats_per_sec * ms_inv_rate;
+    float dt_f = lfo_beats[(c->flfo_rate >> 4) & 7u] * beats_per_sec * ms_inv_rate;
+    float dt_m = lfo_beats[(c->mlfo_rate >> 4) & 7u] * beats_per_sec * ms_inv_rate;
     u32 old_p = v->plfo.phase, old_a = v->alfo.phase, old_f = v->flfo.phase;
     u32 old_m = v->mlfo.phase;
-    v->plfo.phase += (u32)(i32)(dt_p * (float)n * 4294967296.0f);
-    v->alfo.phase += (u32)(i32)(dt_a * (float)n * 4294967296.0f);
-    v->flfo.phase += (u32)(i32)(dt_f * (float)n * 4294967296.0f);
-    v->mlfo.phase += (u32)(i32)(dt_m * (float)n * 4294967296.0f);
+
+    v->plfo.phase += lfo_inc(dt_p, n);
+    v->alfo.phase += lfo_inc(dt_a, n);
+    v->flfo.phase += lfo_inc(dt_f, n);
+    v->mlfo.phase += lfo_inc(dt_m, n);
     *plfo = lfo_value(v, c->plfo_wave, 0, enaga_unipolar(v->plfo.phase),
                       (u8)(v->plfo.phase < old_p));
     *alfo = lfo_value(v, c->alfo_wave, 1, enaga_unipolar(v->alfo.phase),
@@ -427,7 +449,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         {
             float semi = plfo_v * knob01(c->plfo_depth) * 12.0f;
             float ratio = enaga_semitones(semi);
-            va_dt = v->dt_va * ratio;
+            va_dt = dt_clamp(v->dt_va * ratio);
             va_inv_dt = enaga_reciprocal(va_dt);
         }
         /* --- VA (skipped for WARP: it renders after the FM loop, below) --- */
@@ -462,7 +484,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                      * cents spread across the stack. */
                     float semi_off = ((float)i - (float)(stack_count - 1u) * 0.5f)
                                    * detune_semi(c->va_detune) * 0.5f;
-                    float dt_i = va_dt * enaga_semitones(semi_off);
+                    float dt_i = dt_clamp(va_dt * enaga_semitones(semi_off));
                     enaga_oscillator_add(&v->va_osc[i], sub_va, (int)m,
                                          (int)c->va_wave, dt_i,
                                          enaga_reciprocal(dt_i),
@@ -516,6 +538,9 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         }
         }
         /* --- NOISE --- */
+        if (combine == MS_COMBINE_FOLD) {
+            enaga_clear(sub_nz, (int)m); /* MEG curve was only for FM fold */
+        }
         nz_level = knob01(c->nz_level);
         enaga_noise_add(&v->noise_state, sub_nz, (int)m, nz_level);
         {

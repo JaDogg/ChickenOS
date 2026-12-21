@@ -31,7 +31,8 @@ void draw_bounce(void *canvas)
     ui_text(launcher_text, canvas, line, 4, 18, G_HI);
     ui_list_caret_row(launcher_text, canvas, UI_BOUNCE_ROWS_Y0 + 0 * UI_LIST_ROW_STEP11, bn_row == 0u,
                       bn_clip ? "MODE  CLIP" : "MODE  SCENE");
-    ui_list_caret_row(launcher_text, canvas, UI_BOUNCE_ROWS_Y0 + 1 * UI_LIST_ROW_STEP11, bn_row == 1u,
+    ui_list_caret_row(launcher_text, canvas, UI_BOUNCE_ROWS_Y0 + 1 * UI_LIST_ROW_STEP11,
+                      bn_clip && bn_row == 1u,
                       bn_clip && bn_len_clip ? "LEN   CLIP" : "LEN   SCENE");
     ui_list_caret_row(launcher_text, canvas, UI_BOUNCE_ROWS_Y0 + 2 * UI_LIST_ROW_STEP11, bn_row == 2u,
                       bn_tails ? "TAILS ON" : "TAILS OFF");
@@ -58,12 +59,21 @@ void bounce_key(u32 bit)
     if (bit == KEY_CLR) {
         state = S_MENU;
     } else if (bit == KEY_UP || bit == KEY_DOWN) {
-        bn_row = (u8)((bn_row + (bit == KEY_UP ? 2u : 1u)) % 3u);
-    } else if (bit == KEY_LEFT || bit == KEY_RIGHT) {
-        if (bn_row != 1u || bn_clip) {
-            unsigned char *v = bn_row == 0u ? &bn_clip : bn_row == 1u ? &bn_len_clip : &bn_tails;
+        u8 step = bit == KEY_UP ? 2u : 1u;
 
-            *v ^= 1u;
+        do {
+            bn_row = (u8)((bn_row + step) % 3u);
+        } while (bn_row == 1u && !bn_clip);
+    } else if (bit == KEY_LEFT || bit == KEY_RIGHT) {
+        if (bn_row == 0u) {
+            bn_clip = bit == KEY_RIGHT ? 1u : 0u;
+        } else if (bn_row == 1u && bn_clip) {
+            bn_len_clip = bit == KEY_RIGHT ? 1u : 0u;
+        } else if (bn_row == 2u) {
+            bn_tails = bit == KEY_RIGHT ? 1u : 0u;
+        }
+        if (!bn_clip && bn_row == 1u) {
+            bn_row = 0u;
         }
         bn_clear();
     } else if (bit == KEY_OK && bn_check()) {

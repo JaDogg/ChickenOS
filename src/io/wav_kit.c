@@ -95,24 +95,28 @@ int wk_select(void)
 {
     const char *err;
     void *f;
+    ms_wav_src_t saved;
+    char path[FB_PATH];
 
     if (!fb_enter(&wk_fb)) {
         return 0;
     }
-    ms_wav.on = 0;
-    ui_str_copy(ms_wav.path, wk_fb.path);
-    f = FILE_OPEN(ms_wav.path, FS_MODE_READ);
+    ui_str_copy(path, wk_fb.path);
+    f = FILE_OPEN(path, FS_MODE_READ);
     if (!f) {
         wk_fb.status = "CANNOT OPEN";
         return 0;
     }
+    saved = ms_wav;
     err = check_wav(f);
     (void)FILE_CLOSE(f);
     if (err) {
+        ms_wav = saved;
         wk_fb.status = err;
         return 0;
     }
     wk_fb.status = "";
+    ui_str_copy(ms_wav.path, path);
     ui_str_copy(picked, wk_fb.path + str_len(wk_fb.cwd) + 1u);
     ms_wav.on = 1;
     return 1;

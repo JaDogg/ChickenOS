@@ -7,6 +7,7 @@
 #include "macro_synth.h"
 #include "synth_internal.h"
 #include "stk_layout.h"
+#include "core/file_replace.h"
 #include "core/str.h"
 #include "core/stock.h"
 #include "name_edit.h"
@@ -200,7 +201,9 @@ static void *open_fresh(const char *path)
     if (f == 0 || FILE_CLOSE(f) != 0u) {
         return 0;
     }
-    (void)FILE_UNLINK(path);
+    if (FILE_UNLINK(path) != 0u) {
+        return 0; /* old file survives: never append to it */
+    }
     return FILE_OPEN(path, FS_MODE_APPEND);
 }
 
@@ -229,10 +232,13 @@ static u32 open_render_file(void)
         }
     }
     release_frame = ms_render.frames_total - rel_frames;
-    ms_render.fil = open_fresh(ms_render.path);
+    /* written under a temporary name, renamed when complete (the old file survives a failed render) */
+    file_tmp_path(kit_tmp, ms_render.path);
+    ms_render.fil = open_fresh(kit_tmp);
     if (ms_render.fil == 0) {
         return 0xFFFEu;
     }
+    kit_tmp_live = 1;
     ms_render.block_idx = 0;
     ms_render.frame_in_file = 0;
     r = write_all(wav_header, 44u);
@@ -435,7 +441,7 @@ static u32 wav_render(u32 n)
             off[j] = live && at < ms_wav.frames ? (at - wav_win_at) * ch : 0xFFFFFFFFu;
         }
         if (kit_nv > 1u) {
-            gain *= 0.5f;
+            gain *= 1.0f / (float)kit_nv;
         }
         for (c = 0; c < ch; c++) {
             float x[4], v;
@@ -518,17 +524,61 @@ static u32 ms_kit_write_prelude(void)
     return write_all(b, STK_PRELUDE_BYTES);
 }
 
+/* Reject corrupt WAV-kit metadata before render touches cuts or frame math. */
+static u32 kit_wav_validate(void)
+{
+    u32 i;
+
+    if (!ms_wav.on) {
+        return 0u;
+    }
+    if (ms_wav.frames == 0u) {
+        return 0xFFF0u;
+    }
+    if (ms_wav.ch != 1u && ms_wav.ch != 2u) {
+        return 0xFFF1u;
+    }
+    if (ms_kit_shift < -31 || ms_kit_shift > 31) {
+        return 0xFFF2u;
+    }
+    if (!ms_wav.slices) {
+        return 0u;
+    }
+    if (ms_wav.slices > 15u || ms_wav.cut[0] != 0u) {
+        return 0xFFF3u;
+    }
+    for (i = 0; i < ms_wav.slices; i++) {
+        u32 n;
+
+        if (ms_wav.cut[i] >= ms_wav.cut[i + 1u]) {
+            return 0xFFF4u;
+        }
+        n = ms_wav.cut[i + 1u] - ms_wav.cut[i];
+        if (n < WAV_FADE || n < WAV_SLICE_IN) {
+            return 0xFFF5u;
+        }
+    }
+    if (ms_wav.cut[ms_wav.slices] > ms_wav.frames) {
+        return 0xFFF6u;
+    }
+    return 0u;
+}
+
 static u32 kit_open(void)
 {
     u32 r;
     if (ms_wav.on) { /* open the source before touching the old kit */
+        r = kit_wav_validate();
+        if (r != 0u) {
+            return r;
+        }
         wav_close();
         wav_fil = FILE_OPEN(ms_wav.path, FS_MODE_READ);
         if (wav_fil == 0) {
             return 0xFFFDu;
         }
     }
-    kit_path_to_tmp(kit_tmp, ms_render.path);
+    file_tmp_path(kit_tmp, ms_render.path);
     ms_render.fil = open_fresh(kit_tmp);
     if (ms_render.fil == 0) {
         return 0xFFFEu;
@@ -547,6 +597,9 @@ static u32 kit_open(void)
 void ms_kit_begin(const u8 *notes, u32 nv)
 {
     u32 i;
+    if (notes == 0 || ms_render.state == MS_R_RENDERING) {
+        return;
+    }
     kit_nv = (u8)(nv == 3u && !(ms_wav.on && ms_wav.slices) ? 3u : 1u);
     for (i = 0; i < 30u; i++) {
         kit_up[i] = kit_nv == 3u ? notes[15u + i] : 0;
@@ -655,8 +708,7 @@ static u32 kit_step(void)
                 wav_close();
                 release_frame = 0xFFFFFFFFu;
                 if (r == 0u) {
-                    (void)FILE_UNLINK(ms_render.path); /* may not exist */
-                    r = FILE_RENAME(kit_tmp, ms_render.path);
+                    r = file_replace(kit_tmp, ms_render.path);
                     /* from here the temp file is the only copy: keep it */
                     kit_tmp_live = 0;
                 }
@@ -855,6 +907,10 @@ u32 ms_render_step(void)
             r = finish_render_file();
             ms_render.fil = 0;
             release_frame = 0xFFFFFFFFu;
+            if (r == 0u) {
+                r = file_replace(kit_tmp, ms_render.path);
+                kit_tmp_live = 0; /* on failure the tmp is the only copy: keep it */
+            }
             if (r != 0u) {
                 render_fail(r);
                 return ms_render.state;

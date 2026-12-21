@@ -32,7 +32,12 @@ static const icon_t ICONS[ICON_N] = {
 
 void ui_icon(int id, int x, int y, u8 g)
 {
-    const icon_t *ic = &ICONS[id];
+    const icon_t *ic;
+
+    if ((unsigned)id >= ICON_N) {
+        return;
+    }
+    ic = &ICONS[id];
     int r, c;
     for (r = 0; r < ic->h; r++)
         for (c = 0; c < ic->w; c++)

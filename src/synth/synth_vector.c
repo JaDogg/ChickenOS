@@ -86,7 +86,7 @@ static float vec_axis(u8 knob, u8 depth, u8 rate, u8 wave, float *phase, u32 axi
         if (v < 0.0f) { v = 0.0f; }
         if (v > 127.0f) { v = 127.0f; }
     }
-    *phase += lfo_beats[rate >> 4] * (2.0f * 0.0000208333333f) * (float)frames;
+    *phase += lfo_beats[(rate >> 4) & 7u] * (2.0f * 0.0000208333333f) * (float)frames;
     if (*phase >= 256.0f) {
         *phase -= 256.0f;
     }
@@ -340,7 +340,7 @@ void kit_voices_render(u32 n)
         vec_phy = py;
         ms_vec_render(n);
         for (i = 0; i < n; i++) {
-            ch_mix[i] += sub_work[i] * 0.5f;
+            ch_mix[i] += sub_work[i] * (1.0f / 3.0f);
         }
     }
     vec_set = 0;

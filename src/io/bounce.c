@@ -10,6 +10,7 @@
 
 
 #define START_TIMEOUT_MS 3000u
+#define REC_SLACK_MS 2000u
 #define CHUNK_FRAMES 2048u /* 8 KiB a write, as the skipback save */
 #define CHUNKS_PER_DRAW 4u
 #define BUF ((unsigned *)(void *)obuf)
@@ -21,6 +22,7 @@ unsigned char bn_tails SEC_DATA = 1u;
 static u8 bn_phase SEC_DATA;
 static const char *bn_msg SEC_DATA;
 static u32 began SEC_DATA;
+static u32 bn_deadline SEC_DATA;
 static Bs stream SEC_DATA;
 static BlSaved saved SEC_DATA;
 
@@ -130,18 +132,24 @@ int bn_check(void)
     u32 n = bn_frames();
 
     /* the ring is shared: no bounce while SKIPBACK records, holds or saves */
+    if (bn_clip) {
+        u32 ct = CURSOR_TRACK;
+
+        if (ct >= BL_TRACKS) {
+            bn_msg = "BAD TRACK";
+            return 0;
+        }
+        if (TRACK_TYPE[ct] == 0u) {
+            bn_msg = "EMPTY";
+            return 0;
+        }
+    }
     bn_msg = sb_state() != SB_OFF ? "SKIPBACK IS ON"
            : n == 0u ? "NO LENGTH"
            : n > BN_MAX_SECS * SB_RATE ? "TOO LONG (10 min)"
-           : bn_clip && TRACK_TYPE[bn_track()] == 0u ? "EMPTY"
            : "";
     if (*bn_msg) {
         return 0;
-    }
-    /* stopping takes effect in the audio interrupt: do it before the name
-     * editor, so the old playback is long gone when the take starts */
-    if (SEQ_STATE != 0u) {
-        STOP_ALL(1);
     }
     return 1;
 }
@@ -213,6 +221,8 @@ void bn_start(const unsigned char *name)
     sb_feed(&stream);
     bl_apply(&saved, &IO, bn_clip ? (int)bn_track() : -1);
     began = CLOCK_MS;
+    bn_deadline = began + START_TIMEOUT_MS
+                 + (bn_frames() + stream.lead) * 1000u / SB_RATE + REC_SLACK_MS;
     bn_phase = BN_REC;
     SCENE_PLAY(0, 1);
 }
@@ -232,6 +242,7 @@ void bn_step(void)
     if (bn_phase == BN_IDLE) {
         return;
     }
+    sb_rehook();
     if (bn_phase == BN_REC) {
         if (bs_full(&stream)) {
             silence_ui(); /* everything is captured: the rest is writing */
@@ -245,6 +256,11 @@ void bn_step(void)
             bs_abort(&stream);
             silence_ui();
             finish("DID NOT START");
+            return;
+        } else if (CLOCK_MS > bn_deadline) {
+            bs_abort(&stream);
+            silence_ui();
+            finish("STOPPED");
             return;
         }
     }

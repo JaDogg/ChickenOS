@@ -14,6 +14,7 @@ void smf_pick_init(void);
 void smf_pick_move(int dkind, int dseq);
 
 void smf_name_default(void);
+int smf_export_ok(void);
 /* 0 = wrote, 1 = overwrite ask, 2 = error / empty. */
 int smf_commit(void);
 u32 smf_file_exists(const char *path);

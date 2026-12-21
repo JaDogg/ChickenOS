@@ -24,14 +24,42 @@ static const char *const KIT_SC_NAME[37] = {
 static const char KIT_ROOT[12][3] = {"C","CS","D","DS","E","F","FS","G","GS","A","AS","B"};
 static const char KIT_ROOT_SHOW[12][3] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
 
+static u8 kit_sc_idx(void) { return kit_scale < 37u ? kit_scale : 0u; }
+static u8 kit_rt_idx(void) { return (u8)(kit_root % 12u); }
+static u8 kit_src_idx(void) { return (u8)(kit_src % 12u); }
+
+static const char *kitcfg_chrome_hint(void)
+{
+    if (kit_row == 3u) {
+        return "OK:RENAME";
+    }
+    if (kit_row == 4u) {
+        return "OK:BUILD";
+    }
+    if (kit_row == 6u || kit_row == 7u) {
+        return "OK:TOGGLE";
+    }
+    if (kit_row == 5u) {
+        return "OK:OPEN";
+    }
+    if (kit_row == 8u) {
+        return "CLR:MENU";
+    }
+    return "OK:NEXT";
+}
+
 static void kit_name_auto(void)
 {
     char n[9], h[6];
     u32 i = 0, k = 0;
 
-    n[i++] = kit_scale < 10u ? (char)('0' + kit_scale)
-           : kit_scale < 36u ? (char)('A' + kit_scale - 10u) : '_';
-    for (k = 0; KIT_ROOT[kit_root][k]; k++) {
+    {
+        u8 sc = kit_sc_idx();
+
+        n[i++] = sc < 10u ? (char)('0' + sc)
+               : sc < 36u ? (char)('A' + sc - 10u) : '_';
+    }
+    for (k = 0; KIT_ROOT[kit_rt_idx()][k]; k++) {
         n[i++] = KIT_ROOT[kit_root][k];
     }
     n[i++] = (char)('0' + kit_oct);
@@ -101,7 +129,8 @@ void draw_kit(void *canvas)
     u32 pad = ms_render.kit_pad;
     u32 w;
 
-    ui_chrome(canvas, launcher_text, "STK KIT", "CLR:BACK");
+    ui_chrome(canvas, launcher_text, "STK KIT",
+              ms_render.state == MS_R_RENDERING ? "CLR:STOP" : "CLR:BACK");
     line[0] = 0;
     str_append_lim(line, (const char *)ms_render.name_base, LINE_END);
     str_append_lim(line, ".stk", LINE_END);
@@ -120,7 +149,7 @@ void draw_kit(void *canvas)
     } else if (ms_render.status[0] == 'K' && ms_render.status[4] == 'D') {
         gfx_fill(6, 54, 116, 8, G_INV_BG);
         ui_text(launcher_text,canvas, "DONE - 15 PADS", 4, 72, G_HI);
-        ui_text(launcher_text,canvas, "load in drum kit pool", 4, 92, G_DIM);
+        ui_text(launcher_text,canvas, "load in kit pool", 4, 92, G_DIM);
     } else {
         ui_text(launcher_text,canvas, ms_render.status, 4, 72, G_MID);
     }
@@ -131,19 +160,20 @@ void draw_kitcfg(void *canvas)
     u32 i;
     u32 rows = ms_wav.on ? 9u : 8u;
 
-    ui_chrome(canvas, launcher_text, "STK KIT", "OK:NEXT");
+    ui_chrome(canvas, launcher_text, "STK KIT", kitcfg_chrome_hint());
     for (i = 0; i < rows; i++) {
-        int y = UI_KITCFG_FIRST_Y + (int)i * UI_LIST_ROW_STEP;
+        /* rows under BUILD KIT sit 2 px lower so its frame clears the next highlight */
+        int y = UI_KITCFG_FIRST_Y + (int)i * UI_LIST_ROW_STEP + (i > 4u ? 2 : 0);
         int sel = i == kit_row;
         const char *label = "";
 
         line[0] = 0;
         if (i == 0u) {
             label = "SCALE";
-            str_append_lim(line, KIT_SC_NAME[kit_scale], LINE_END);
+            str_append_lim(line, KIT_SC_NAME[kit_sc_idx()], LINE_END);
         } else if (i == 1u) {
             label = "ROOT";
-            str_append_lim(line, KIT_ROOT_SHOW[kit_root], LINE_END);
+            str_append_lim(line, KIT_ROOT_SHOW[kit_rt_idx()], LINE_END);
         } else if (i == 2u) {
             label = "OCTAVE";
             str_append_u32(line, kit_oct);
@@ -152,8 +182,10 @@ void draw_kitcfg(void *canvas)
             str_append_lim(line, (const char *)ms_render.name_base, LINE_END);
             str_append_lim(line, ".stk", LINE_END);
         } else if (i == 4u) {
-            if (!sel) {
-                gfx_rect(UI_LIST_MARGIN_X, y, UI_LIST_INNER_W, UI_LIST_ROW_H, G_FRAME);
+            if (sel) {
+                gfx_fill(UI_LIST_MARGIN_X, y, UI_LIST_INNER_W, UI_LIST_ROW_H11, G_INV_BG);
+            } else {
+                gfx_rect(UI_LIST_MARGIN_X, y, UI_LIST_INNER_W, UI_LIST_ROW_H11, G_FRAME);
             }
             ui_text(launcher_text,canvas, "BUILD KIT", 37, y, sel ? G_INV_FG : G_HI);
             continue;
@@ -175,15 +207,29 @@ void draw_kitcfg(void *canvas)
             str_append_lim(line, ms_kit_choke ? "ON (MONO)" : "OFF", LINE_END);
         } else {
             label = "SAMPLE";
-            str_append_lim(line, KIT_ROOT_SHOW[kit_src], LINE_END);
+            str_append_lim(line, KIT_ROOT_SHOW[kit_src_idx()], LINE_END);
         }
         ui_list_kitcfg_row(launcher_text, canvas, y, sel, label, line);
     }
-    ui_text(launcher_text,canvas, kit_row == 5u ? "OK:PICK WAV L/R:SYNTH"
-                 : kit_row == 8u ? "NOTE OF THE WAV"
-                 : ms_wav.on ? (kit_slice ? "BUILD: PICK SLICES"
-                              : kit_chord ? "WAV = CHORD ROOT" : "WAV = PAD 1 PITCH")
-                 : "L/R:CHANGE", 4, 105, G_DIM);
+    {
+        const char *foot = "";
+
+        if (kit_row == 5u) {
+            foot = "OK:PICK L/R:SYNTH";
+        } else if (kit_row == 8u) {
+            foot = "NOTE OF THE WAV";
+        } else if (kit_row == 3u || kit_row == 4u) {
+            foot = "";
+        } else if (kit_row < 3u) {
+            foot = "L/R:CHANGE";
+        } else if (ms_wav.on) {
+            foot = kit_slice ? "BUILD: PICK SLICES"
+                   : kit_chord ? "WAV = CHORD ROOT" : "WAV = PAD 1 PITCH";
+        } else if (kit_row == 6u || kit_row == 7u) {
+            foot = "L/R:CHANGE";
+        }
+        ui_text(launcher_text, canvas, foot, 4, 105, G_DIM);
+    }
 }
 
 void draw_wav(void *canvas)
@@ -218,7 +264,7 @@ void wav_key(u32 bit)
             if (!kit_dirty) {
                 kit_name_auto();
             }
-            kit_row = 4;
+            kit_row = 5;
             state = S_KITCFG;
         }
     } else if (bit == KEY_CLR) {
@@ -250,6 +296,7 @@ void kitcfg_key(u32 bit)
             kit_oct = (u8)((kit_oct + 9 + d) % 9);
         } else if (kit_row == 5u) {
             ms_wav.on = 0;
+            kit_slice = 0;
         } else if (kit_row == 6u) {
             pads_turn(d);
         } else if (kit_row == 7u) {
@@ -302,8 +349,9 @@ void slice_key(u32 bit)
     } else if (bit == KEY_RIGHT) {
         sui_key(SUI_RIGHT);
     } else if (bit == KEY_OK) {
-        sui_commit();
-        start_kit();
+        if (sui_commit()) {
+            start_kit();
+        }
     } else if (bit == KEY_CLR) {
         state = S_KITCFG;
     }
@@ -314,9 +362,13 @@ void start_kit(void)
     u8 notes[45];
     u8 iv[12];
     u32 p, k, len;
-    u32 root = (u32)kit_root + 12u * ((u32)kit_oct + 1u);
+    u32 root = (u32)kit_rt_idx() + 12u * ((u32)kit_oct + 1u);
 
-    len = kit_intervals(STOCK_SCALES[kit_scale], iv);
+    len = kit_intervals(STOCK_SCALES[kit_sc_idx()], iv);
+    if (!len) {
+        iv[0] = 0;
+        len = 1u;
+    }
     for (k = 0; k < 3u; k++) {
         for (p = 0; p < 15u; p++) {
             u32 deg = p + 2u * k;
@@ -332,7 +384,7 @@ void start_kit(void)
     }
     ms_kit_shift = 0;
     if (ms_wav.on && !ms_wav.slices) {
-        ms_kit_shift = kit_sample_shift(kit_root, kit_src);
+        ms_kit_shift = kit_sample_shift(kit_rt_idx(), kit_src_idx());
     }
     name_owner = 0;
     ms_kit_begin(notes, kit_chord && !(ms_wav.on && ms_wav.slices) ? 3u : 1u);

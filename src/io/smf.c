@@ -4,6 +4,7 @@
 #include "smf_format.h"
 #include "core/stock.h"
 #include "core/str.h"
+#include "core/file_replace.h"
 
 
 static u32 smf_magic SEC_SMF;
@@ -91,7 +92,9 @@ static u32 write_path(const char *path)
     if (fil == 0 || FILE_CLOSE(fil) != 0u) {
         return 1u;
     }
-    (void)FILE_UNLINK(path);
+    if (FILE_UNLINK(path) != 0u) {
+        return 1u; /* old file still there: appending would corrupt it */
+    }
     fil = FILE_OPEN(path, FS_MODE_APPEND);
     if (fil == 0) {
         return 1u;
@@ -104,6 +107,9 @@ static u32 write_path(const char *path)
                         seq_clip_step_ticks(smf_src_kind, smf_src_seq), bpm,
                         1u << seq_track_inst(smf_src_kind),
                         filebuf, sizeof filebuf, to_file, fil);
+    if (r == 0u) {
+        r = (u32)FILE_SYNC(fil);
+    }
     if (FILE_CLOSE(fil) != 0u || r != 0u) {
         return 2u;
     }
@@ -143,7 +149,11 @@ void smf_pick_move(int dkind, int dseq)
         return;
     }
     if (dkind) {
-        smf_src_kind = (smf_src_kind + 1u) % seq_track_count();
+        u32 n = seq_track_count();
+
+        if (n) {
+            smf_src_kind = (smf_src_kind + (dkind > 0 ? 1u : n - 1u)) % n;
+        }
     }
     if (dseq) {
         smf_src_seq = (smf_src_seq + (dseq > 0 ? 1u : SEQ_COUNT - 1u)) % SEQ_COUNT;
@@ -165,11 +175,10 @@ static int write_seq(void)
         set_status("TMP ERR");
         return 2;
     }
-    if (write_path(path_dst) != 0u) {
+    if (file_replace(path_tmp, path_dst) != 0u) {
         set_status("KEEP TMP");
         return 2;
     }
-    (void)FILE_UNLINK(path_tmp);
     set_status("SMF WROTE");
     return 0;
 }
@@ -185,13 +194,33 @@ u32 smf_file_exists(const char *path)
     return 1;
 }
 
+int smf_export_ok(void)
+{
+    if (smf_src_kind >= SEQ_KINDS) {
+        return 0;
+    }
+    smf_src_notes = seq_note_count(smf_src_kind, smf_src_seq);
+    return smf_src_notes > 0u;
+}
+
 int smf_commit(void)
 {
+    int rc;
+
     smf_init();
     build_paths();
+    if (smf_src_kind >= SEQ_KINDS) {
+        set_status("NO TRACKS");
+        return 2;
+    }
+    smf_src_notes = seq_note_count(smf_src_kind, smf_src_seq);
+    if (smf_src_notes == 0u) {
+        set_status("NO NOTES");
+        return 2;
+    }
     if (!smf_file_exists(path_dst)) {
-        (void)write_seq();
-        return 0;
+        rc = write_seq();
+        return rc == 0 ? 0 : 2;
     }
     asking = 1;
     set_status("OVERWRITE?");

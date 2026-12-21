@@ -61,7 +61,9 @@ void ui_fnbar(UiTextFn t, void *cv, const char *left, const char *right)
 {
     gfx_hline(0, 127, 117, G_HI);
     gfx_vline(64, 118, 127, G_HI);
-    if (left)  { t(cv, "<", 4, 117, G_MID); t(cv, ">", 52, 117, G_MID); }
+    if (left) {
+        ui_text_c(t, cv, left, 0, 63, 117, G_MID);
+    }
     if (right) ui_text_c(t, cv, right, 65, 63, 117, G_MID);
 }
 

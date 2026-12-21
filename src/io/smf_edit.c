@@ -159,6 +159,9 @@ static int read_notes(Rd *r, unsigned size, SeSong *s, unsigned base, unsigned *
             return SE_NOT_SMF;
         }
         dl = 1u + (delta > 0x7Fu ? 1u : 0u) + (delta > 0x3FFFu ? 1u : 0u);
+        if (delta > SE_MAX_END || tick + delta > SE_MAX_END || base + tick + delta > SE_MAX_END) {
+            return SE_TOO_BIG; /* also stops unsigned wrap and huge write loops */
+        }
         tick += delta;
         if (status == 0xFFu) {
             if (!rd_u8(r, &kind) || !rd_u8(r, &len)) {
@@ -309,8 +312,18 @@ int se_trim(SeSong *s)
     }
     start = first;
     stop = last > start ? last : start + 1u;
-    for (i = 0; i < s->n; i++) {
-        s->ev[i].tick -= start;
+    {
+        unsigned w = 0;
+
+        /* drop stray events before the first note-on (unpaired offs) so the shift cannot wrap (M13) */
+        for (i = 0; i < s->n; i++) {
+            if (s->ev[i].tick >= start) {
+                s->ev[w] = s->ev[i];
+                s->ev[w].tick -= start;
+                w++;
+            }
+        }
+        s->n = w;
     }
     s->end = stop - start;
     return SE_OK;
@@ -543,7 +556,7 @@ static unsigned at_tick(const void *vctx, unsigned track, unsigned tick, SmfEven
     const SeSong *s = c->s;
     unsigned n = 0, i;
 
-    if (c->track != track || tick < c->tick) { /* new track, or the second pass */
+    if (c->track != track || tick <= c->tick) { /* new track, or the second pass (also at tick 0) */
         c->track = track;
         c->idx = 0;
     }
@@ -587,8 +600,23 @@ static void sort_events(SeSong *s)
 int se_write(const SeSong *s, unsigned char *buf, unsigned cap, smf_sink sink, void *kctx)
 {
     Cur c;
+    unsigned i, run = 0;
 
     sort_events((SeSong *)s);
+    /* refuse what the stream would silently drop: >SMF_TICK_MAX events in one tick, or past the end (C3) */
+    for (i = 0; i < s->n; i++) {
+        if (s->ev[i].tick > s->end) {
+            return SE_TOO_BIG;
+        }
+        if (i > 0u && s->ev[i].track == s->ev[i - 1u].track && s->ev[i].tick == s->ev[i - 1u].tick) {
+            run++;
+        } else {
+            run = 1u;
+        }
+        if (run > SMF_TICK_MAX) {
+            return SE_TOO_BIG;
+        }
+    }
     c.s = s;
     c.track = 0xFFu;
     c.idx = c.tick = 0;

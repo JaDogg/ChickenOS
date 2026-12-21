@@ -8,6 +8,7 @@
 #include "ui_synth.h"
 
 #include "core/stock.h"
+#include "core/str.h"
 
 
 extern unsigned short obuf[4096];
@@ -24,14 +25,22 @@ static sl_t sl SEC_DATA = {0};
 static sl_onsets_t onsets SEC_DATA = {0};
 static u8 peak[COLS] SEC_DATA = {0};
 static u8 live SEC_DATA = 0;       /* sl belongs to the current pick */
+static char pick_path[192] SEC_DATA = {0};
+static u32 pick_off SEC_DATA = 0;
 static u8 zoom SEC_DATA = 0, sel SEC_DATA = 0, hits_on SEC_DATA = 0, failed SEC_DATA = 0;
 static u8 col SEC_DATA = 0;        /* next waveform column to scan */
 static u32 col_at SEC_DATA = 0;    /* next frame of that column */
 static u32 hit_at SEC_DATA = 0;    /* frames fed to the onset finder */
 static u32 view_at SEC_DATA = 0, view_n SEC_DATA = 0;
 static u32 buf_at SEC_DATA = 0, buf_n SEC_DATA = 0;
+static u8 step_read_err SEC_DATA = 0;
 
-void sui_reset(void) { live = 0; }
+void sui_reset(void)
+{
+    live = 0;
+    pick_path[0] = 0;
+    pick_off = 0;
+}
 
 /* frame at the left edge of column c, relative to the view (no overflow) */
 static u32 col_frame(u32 c) { return view_n / COLS * c + view_n % COLS * c / COLS; }
@@ -72,13 +81,32 @@ static void want_hits(void)
     hit_at = 0;
 }
 
+static int same_pick(void)
+{
+    u32 k;
+
+    if (pick_off != ms_wav.data_off || sl.frames != ms_wav.frames) {
+        return 0;
+    }
+    for (k = 0;; k++) {
+        if (pick_path[k] != ms_wav.path[k]) {
+            return pick_path[k] == 0 && ms_wav.path[k] == 0;
+        }
+        if (pick_path[k] == 0) {
+            return 1;
+        }
+    }
+}
+
 void sui_open(void)
 {
     failed = 0;
-    if (live && sl.frames == ms_wav.frames) {
+    if (live && same_pick()) {
         rescan();
         return;
     }
+    ui_str_copy(pick_path, ms_wav.path);
+    pick_off = ms_wav.data_off;
     sl_init(&sl, ms_wav.frames);
     live = 1;
     zoom = 0;
@@ -93,6 +121,10 @@ void sui_open(void)
 static u32 window(void *f, u32 at, u32 *reads)
 {
     u32 ch = ms_wav.ch, n, got;
+
+    if (!ch) {
+        return 0;
+    }
     if (at >= buf_at && at < buf_at + buf_n) {
         return buf_at + buf_n - at;
     }
@@ -109,7 +141,7 @@ static u32 window(void *f, u32 at, u32 *reads)
     CACHE_WBINV((u32)obuf, BUF_BYTES, 0x7fffu, 1);
     if (FILE_LSEEK(f, ms_wav.data_off + at * 2u * ch) != 0u || FILE_READ(f, obuf, &got) != 0u ||
         got != n * 2u * ch) {
-        failed = 1;
+        step_read_err = 1;
         return 0;
     }
     CACHE_WBINV((u32)obuf, BUF_BYTES, 0x7fffu, 1);
@@ -186,9 +218,11 @@ void sui_step(void)
     u32 reads = 0;
     void *f;
 
-    if (!live || failed || (col >= COLS && !hits_on)) {
+    failed = 0;
+    if (!live || (col >= COLS && !hits_on)) {
         return;
     }
+    step_read_err = 0;
     f = FILE_OPEN(ms_wav.path, FS_MODE_READ);
     if (!f) {
         failed = 1;
@@ -200,6 +234,7 @@ void sui_step(void)
     }
     scan_wave(f, &reads);
     (void)FILE_CLOSE(f);
+    failed = step_read_err;
 }
 
 /* region moved or pad count changed: HITS has to be worked out again */
@@ -279,14 +314,24 @@ void sui_key(u32 key)
     look(sl.cut[sel], 0);
 }
 
-void sui_commit(void)
+int sui_commit(void)
 {
     u32 i;
+
+    if (failed) {
+        return 0;
+    }
+    for (i = 0; i < sl.n; i++) {
+        if (sl.cut[i + 1u] - sl.cut[i] > PAD_CAP) {
+            return 0;
+        }
+    }
     hits_on = 0; /* OK during a scan keeps the cuts shown */
     ms_wav.slices = sl.n;
     for (i = 0; i <= SL_PADS; i++) {
         ms_wav.cut[i] = sl.cut[i <= sl.n ? i : sl.n];
     }
+    return 1;
 }
 
 static char *num(char *d, u32 v)

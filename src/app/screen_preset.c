@@ -37,6 +37,16 @@ static void preset_foot(void *canvas, int y)
     ui_text(launcher_text, canvas, "A:SAVE C:NAME FN+CLR", 4, y + 10, G_DIM);
 }
 
+static void engine_foot(void *canvas, int y)
+{
+    if (pr_confirm) {
+        ui_text(launcher_text, canvas, pr_confirm == CONFIRM_SAVE ? "OVERWRITE? OK/CLR" : "DELETE? OK/CLR", 4, y, G_HI);
+    } else {
+        ui_text(launcher_text, canvas, pf_status, 4, y, G_MID);
+    }
+    ui_text(launcher_text, canvas, "A:SAVE C:NAME FN+CLR", 4, y + 10, G_DIM);
+}
+
 void draw_preset(void *canvas)
 {
     u8 top = (u8)(pr_row < 3u ? 0u : (pr_row > PF_SLOTS - 3u ? PF_SLOTS - 6u : pr_row - 3u));
@@ -63,14 +73,19 @@ static u8 confirm_key(u32 *bit)
 {
     u8 conf = pr_confirm;
 
+    if (!conf) {
+        return CONFIRM_NONE;
+    }
     pr_confirm = 0;
-    if (conf && *bit == KEY_OK) {
+    if (*bit == KEY_OK) {
         *bit = 0xFFu;
         return conf;
     }
-    if (conf && *bit == KEY_CLR) {
+    if (*bit == KEY_CLR) {
         *bit = 0xFFu;
+        return CONFIRM_NONE;
     }
+    *bit = 0xFFu;
     return CONFIRM_NONE;
 }
 
@@ -80,9 +95,14 @@ void preset_key(u32 bit, u8 rst)
     u8 slot;
     int used;
 
+    if (bit == 0xFFu && yes == CONFIRM_NONE) {
+        return;
+    }
     if (bit == KEY_UP) {
+        rst_state = 0;
         pr_row = (u8)(pr_row == 0u ? PF_SLOTS : pr_row - 1u);
     } else if (bit == KEY_DOWN) {
+        rst_state = 0;
         pr_row = (u8)(pr_row < PF_SLOTS ? pr_row + 1u : 0u);
     }
     if (pr_row == 0u) {
@@ -130,6 +150,7 @@ void pr_enter(void)
     pf_scan(PF_VECTOR);
     pf_status[0] = 0;
     pr_confirm = 0;
+    rst_state = 0;
 }
 
 void ep_enter(void)
@@ -138,6 +159,7 @@ void ep_enter(void)
     pf_scan(PF_ENGINE);
     pf_status[0] = 0;
     pr_confirm = 0;
+    rst_state = 0;
 }
 
 void draw_engine_presets(void *canvas)
@@ -160,7 +182,7 @@ void draw_engine_presets(void *canvas)
         ui_list_slot_row(launcher_text, canvas, UI_LIST_FIRST_Y + (int)i * UI_LIST_ROW_STEP,
                          r == ep_row, line, used);
     }
-    preset_foot(canvas, 86);
+    engine_foot(canvas, 86);
 }
 
 void ep_key(u32 bit)
@@ -170,20 +192,17 @@ void ep_key(u32 bit)
     u8 slot;
     int used;
 
+    if (bit == 0xFFu && yes == CONFIRM_NONE) {
+        return;
+    }
     if (bit == KEY_UP) {
-        if (ep_row > 0u) {
-            ep_row--;
-        } else {
-            sub = ST_VEC_PRESET_PAGE - 1u;
-        }
+        rst_state = 0;
+        ep_row = (u8)(ep_row == 0u ? EP_ROWS - 1u : ep_row - 1u);
         return;
     }
     if (bit == KEY_DOWN) {
-        if (ep_row + 1u < EP_ROWS) {
-            ep_row++;
-        } else {
-            sub = ST_VEC_PRESET_PAGE - 1u;
-        }
+        rst_state = 0;
+        ep_row = (u8)((ep_row + 1u) % EP_ROWS);
         return;
     }
     factory = ep_row < UI_PRESET_COUNT;

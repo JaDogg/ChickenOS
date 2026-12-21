@@ -24,6 +24,8 @@ void sb_hold(void); /* disarm, keep the buffer */
 void sb_save(const unsigned char *name);  /* 8 chars, '_' padded */
 void sb_step(void);  /* every EXTRA draw: re-tap, write one chunk */
 void sb_abort(void); /* drop a save in progress */
+void sb_rehook(void); /* re-install render tap if stock replaced it */
+void sb_hold_hint(void); /* REC with no audio yet (stay in REC) */
 
 /* BOUNCE borrows the ring and the tap. sb_lend() ends skipback and returns
  * SB_FRAMES frames (0: no memory or busy); sb_feed() taps into the stream

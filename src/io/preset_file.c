@@ -4,6 +4,7 @@
 #include "preset_file.h"
 #include "core/stock.h"
 #include "core/str.h"
+#include "core/file_replace.h"
 #include "ui_synth.h"
 #include "synth_factory_presets.h"
 
@@ -306,12 +307,13 @@ static int write_file(const char *path, u8 *buf, u32 n)
 {
     void *f;
     u32 cnt, r;
+    char tmp[48];
 
-    /* open before unlinking, so a card that opens nothing keeps the old file */
-    f = FILE_OPEN(path, FS_MODE_APPEND);
+    /* written under a temporary name and renamed when complete: the old file survives any failure */
+    file_tmp_path(tmp, path);
+    f = FILE_OPEN(tmp, FS_MODE_APPEND);
     if (f && FILE_CLOSE(f) == 0u) {
-        (void)FILE_UNLINK(path);
-        f = FILE_OPEN(path, FS_MODE_APPEND);
+        f = FILE_UNLINK(tmp) != 0u ? 0 : FILE_OPEN(tmp, FS_MODE_APPEND);
     } else {
         f = 0;
     }
@@ -321,7 +323,15 @@ static int write_file(const char *path, u8 *buf, u32 n)
     }
     cnt = n;
     r = FILE_WRITE(f, buf, &cnt);
+    if (r == 0u) {
+        r = FILE_SYNC(f);
+    }
     if (FILE_CLOSE(f) != 0u || r != 0u || cnt != n) {
+        (void)FILE_UNLINK(tmp);
+        pf_set_status("WRITE FAIL");
+        return PF_ERR_IO;
+    }
+    if (file_replace(tmp, path) != 0u) {
         pf_set_status("WRITE FAIL");
         return PF_ERR_IO;
     }
@@ -339,6 +349,9 @@ int pf_save(u8 kind, u8 slot)
         return PF_ERR_EMPTY;
     }
     pf_names_init();
+    if ((pf_used >> slot) & 1u) {
+        read_name(kind, slot);
+    }
     if (kind == PF_VECTOR) {
         /* overwriting keeps the slot's name; a new slot is PRESETnn */
         static const char fresh[] = "PRESET";
@@ -362,7 +375,8 @@ int pf_save(u8 kind, u8 slot)
         return rc;
     }
     pf_used |= (u16)(1u << slot);
-    pf_set_status("SAVED");
+    read_name(kind, slot);
+    pf_set_status(kind == PF_VECTOR ? "VECTOR SAVED" : "ENGINE SAVED");
     return PF_OK;
 }
 
@@ -447,6 +461,7 @@ int pf_delete(u8 kind, u8 slot)
         return PF_ERR_IO;
     }
     pf_used &= (u16)~(1u << slot);
+    pf_slot_name[slot][0] = 0;
     pf_set_status("DELETED");
     return PF_OK;
 }
@@ -478,6 +493,7 @@ int pf_rename(u8 kind, u8 slot, const u8 *name)
     put_name(buf + off, name);
     rc = write_file(path, buf, cnt);
     if (rc == PF_OK) {
+        read_name(kind, slot);
         pf_set_status("RENAMED");
     }
     return rc;

@@ -30,6 +30,19 @@ static u32 read_w(const volatile u32 *p)
     return *p;
 }
 
+static void unwrap_current(void)
+{
+    typedef void (*cache_wbinv_fn)(u32 addr, u32 size, u32 type, int wait);
+    cache_wbinv_fn flush = CACHE_WBINV;
+
+    if (fx_audition_installed != 0u && fx_audition_obj >= OS_RAM_BASE &&
+        read_w((const volatile u32 *)fx_audition_obj) == (u32)(uintptr_t)fx_vt_copy) {
+        *(volatile u32 *)fx_audition_obj = fx_orig_vt;
+        flush(fx_audition_obj, 4u, 0x7fffu, 1);
+    }
+    fx_audition_installed = 0u;
+}
+
 void fx_audition_wrapped_process(void *self, void *in, void *out, void *key)
 {
     u8 *blk;
@@ -67,7 +80,9 @@ void fx_audition_install(void)
             read_w((const volatile u32 *)fx_audition_obj) == (u32)(uintptr_t)fx_vt_copy) {
             return;
         }
-        fx_audition_installed = 0u; /* rack changed: wrap the new active effect */
+        /* rack changed: unwrap the OLD object before fx_vt_copy is reused,
+         * else it keeps dispatching through the new effect's vtable (C1). */
+        unwrap_current();
     }
     if (on == 0u || active == SIDECHAIN_INDEX) {
         /* Send off / no send FX selected (hardware: no process fires, so
@@ -116,11 +131,12 @@ void fx_audition_install(void)
     }
     fx_vt_copy[2] = (u32)(uintptr_t)fx_audition_wrapped_process;
     obj_vt = (volatile u32 *)obj;
-    *obj_vt = (u32)(uintptr_t)fx_vt_copy;
     {
         typedef void (*cache_wbinv_fn)(u32 addr, u32 size, u32 type, int wait);
         cache_wbinv_fn flush = CACHE_WBINV;
+        /* flush the copy BEFORE publishing the pointer to it */
         flush((u32)(uintptr_t)fx_vt_copy, FX_VT_WORDS * 4u, 0x7fffu, 1);
+        *obj_vt = (u32)(uintptr_t)fx_vt_copy;
         flush(obj, 4u, 0x7fffu, 1);
     }
     fx_audition_obj = obj;
@@ -130,16 +146,8 @@ void fx_audition_install(void)
 /* Leaving SYNTH: give the user's send-FX selection back. */
 void fx_audition_restore(void)
 {
-    if (fx_audition_installed != 0u) {
-        /* unwrap: the stock vtable goes back, EXTRA/etc run untouched */
-        typedef void (*cache_wbinv_fn)(u32 addr, u32 size, u32 type, int wait);
-        cache_wbinv_fn flush = CACHE_WBINV;
-        if (read_w((const volatile u32 *)fx_audition_obj) == (u32)(uintptr_t)fx_vt_copy) {
-            *(volatile u32 *)fx_audition_obj = fx_orig_vt;
-            flush(fx_audition_obj, 4u, 0x7fffu, 1);
-        }
-        fx_audition_installed = 0u;
-    }
+    /* unwrap: the stock vtable goes back, EXTRA/etc run untouched */
+    unwrap_current();
     if (fx_audition_saved != 0u) {
         *(volatile u32 *)SEND_RACK = fx_audition_saved - 1u;
         *(volatile u32 *)(SEND_RACK + 4u) = fx_audition_saved_on;

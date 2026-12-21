@@ -53,6 +53,9 @@ static void fresh_entry_check(void)
         bn_abort();
         sb_abort();
         func_held = 0;
+        name_owner = 0;
+        pr_confirm = CONFIRM_NONE;
+        rst_state = 0;
         state = S_MENU;
         menu_row = 0;
         tab = 0;
@@ -90,7 +93,7 @@ static void draw_menu(void *canvas)
         {ICON_SYNTH, "SYNTH",       "vector synth",       "render to WAV"},
         {ICON_MIDI,  "SMF EXPORT",  "track + scene",      "to Pool/SMF .mid"},
         {ICON_MIDI,  "SMF UTIL",    "trim / append",      "Pool/SMF .mid files"},
-        {ICON_MIDI,  "SMF GEN",     "chords bass melody", "makes a new .mid part"},
+        {ICON_MIDI,  "SMF GEN",     "chords bass melody", "new .mid part"},
         {ICON_SYNTH, "STK KIT",     "synth/WAV to scale", "to Pool/Kit .stk"},
         {ICON_SYNTH, "SKIPBACK",    "keep last 16 s",     "to Pool/Audio .wav"},
         {ICON_SYNTH, "BOUNCE",      "clip or scene",      "to Pool/Audio .wav"},
@@ -118,6 +121,10 @@ static void draw_menu(void *canvas)
             ui_icon(MENU[i].icon, 6, y + 2, G_DIM);
             ui_text(launcher_text, canvas, MENU[i].name, 20, y + 2, G_MID);
         }
+        if (i == ROW_SKIP) {
+            ui_text(launcher_text, canvas, skip_state_label(), 86, y + 2,
+                    i == menu_row ? G_INV_FG : G_HI);
+        }
     }
     gfx_dots_h(2, 125, 93, G_GRID);
     d2 = MENU[menu_row].d2;
@@ -135,7 +142,7 @@ void draw_ask(void *canvas)
 {
     const char *file;
 
-    ui_chrome(canvas, launcher_text, "OVERWRITE?", "OK YES");
+    ui_chrome(canvas, launcher_text, "OVERWRITE?", "OK:REPL");
     gfx_fill(8, 30, 112, 56, G_BG);
     gfx_rect(8, 30, 112, 56, G_HI);
     gfx_rect(9, 31, 110, 54, G_FRAME);
@@ -227,6 +234,9 @@ static void remember(void *self)
 
 void menu_key(u32 bit)
 {
+    if (menu_row >= MENU_N) {
+        menu_row = 0;
+    }
     if (bit == KEY_UP) {
         menu_row = (u8)(menu_row == 0u ? MENU_N - 1u : menu_row - 1u);
     } else if (bit == KEY_DOWN) {
@@ -333,7 +343,7 @@ int c_body(void *self, void *canvas)
     return 0;
 }
 
-int c_key(void *self, void *ev)
+static int key_event(void *self, void *ev)
 {
     const u8 *p;
     u16 kind;
@@ -351,7 +361,13 @@ int c_key(void *self, void *ev)
     key_hi = load_u32(p + 8);
     lo = load_u32(p + 4);
     hi = load_u32(p + 8);
+    if (hi == 0u && (lo & (1u << KEY_FUNC)) != 0u) {
+        func_held = kind == 1u;
+    }
     if (hi != 0u || lo == 0u || (lo & (lo - 1u)) != 0u) {
+        if (kind == 1u && (state == S_ASK || state == S_NAME)) {
+            return 0;
+        }
         return ORIG_KEY(self, ev);
     }
     bit = 0;
@@ -383,6 +399,9 @@ int c_key(void *self, void *ev)
         bn_abort();
         sb_abort();
         func_held = 0;
+        name_owner = 0;
+        pr_confirm = CONFIRM_NONE;
+        rst_state = 0;
         state = S_MENU;
         menu_row = 0;
         return ORIG_KEY(self, ev);
@@ -393,8 +412,13 @@ int c_key(void *self, void *ev)
     if (bit == KEY_VPRESS && state != S_NAME) {
         bit = KEY_OK;
     }
-    if (bit == KEY_CLR && func_held) {
+    if (bit == KEY_CLR && func_held &&
+        (state == S_NAME || state == S_BOUNCE || state == S_SYNTH || state == S_SKIP)) {
         bit = KEY_DELETE;
+    }
+    /* left soft key: one screen back (from the menu, stock back leaves Chicken OS) */
+    if (bit == KEY_SELL) {
+        bit = state == S_NAME ? KEY_CANCEL : KEY_CLR;
     }
     if (state == S_MENU) {
         if (bit == KEY_CLR) {
@@ -485,6 +509,19 @@ int c_key(void *self, void *ev)
     return 0;
 }
 
+/* Stock closes the page on the left soft key unless the handler returns 1. */
+int c_key(void *self, void *ev)
+{
+    const u8 *p = (const u8 *)ev;
+    int rc = key_event(self, ev);
+
+    if (p[12] == 1u && p[13] == 0u && load_u32(p + 8) == 0u &&
+        load_u32(p + 4) == (1u << KEY_SELL) && (consumed & (1u << KEY_SELL))) {
+        return 1;
+    }
+    return rc;
+}
+
 int c_knob(void *self, int encoder, int delta)
 {
     (void)self;
@@ -542,6 +579,9 @@ int c_pad(void *self, int b4, int a6)
             idx = (int)msg[1];
             vel = (int)msg[2];
         }
+    }
+    if (idx >= 0 && vel == 0) {
+        ms_note_off((u8)MS_PAD_NOTES[idx]);
     }
     if (idx < 0 || state != S_SYNTH) {
         return 0;

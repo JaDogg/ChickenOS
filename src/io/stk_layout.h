@@ -90,16 +90,21 @@ static inline void kit_path_to_tmp(char *tmp, const char *stk_path)
 
 static inline u8 kit_pad_color(u8 root_note, u8 pad_note, u8 slices)
 {
-    u32 d;
+    int d;
+    int oct;
 
     if (slices) {
         return 2u;
     }
-    d = (u32)pad_note - (u32)root_note;
-    if (d % 12u == 0u) {
+    d = (int)pad_note - (int)root_note;
+    if (d % 12 == 0) {
         return 22u;
     }
-    return ((d / 12u) & 1u) ? 6u : 2u;
+    oct = d / 12;
+    if (d < 0) {
+        oct -= (d % 12 != 0);
+    }
+    return ((oct & 1) != 0) ? 6u : 2u;
 }
 
 static inline void kit_write_prelude(u8 *b, const u8 *name_base, const u32 *rec_bytes,

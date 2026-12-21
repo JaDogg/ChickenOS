@@ -10,7 +10,7 @@ void sui_step(void);                 /* a slice of the file scan */
 void sui_draw(void *canvas, UiTextFn text);
 void sui_key(u32 key);               /* SUI_* */
 void sui_knob(int knob, int delta, int fine);  /* 0-3 = A-D, 4 = VALUE */
-void sui_commit(void);               /* cuts -> ms_wav, for the kit job */
+int sui_commit(void);                /* cuts -> ms_wav; 0 = reject (read err / pad too long) */
 
 enum { SUI_UP, SUI_DOWN, SUI_LEFT, SUI_RIGHT };
 

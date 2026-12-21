@@ -85,7 +85,8 @@ typedef void (*fx_process_fn)(void *self, void *in, void *out, void *key);
 
 /* Payload placement (see payload.ld) and its linker sections */
 #define PAYLOAD_BASE        0xC3F00000u
-#define PAYLOAD_CACHE_BYTES 0x20000u
+/* flushed range = CODE 0x80000 + loaded RAM 0x20000 of payload.ld (keep in sync) */
+#define PAYLOAD_CACHE_BYTES 0xA0000u
 #define CACHE_TYPE_ALL      0x7fffu
 #define SEC_DATA __attribute__((section(".data")))
 #define SEC_SMF  __attribute__((section(".smfdata")))
@@ -130,6 +131,7 @@ typedef void (*fx_process_fn)(void *self, void *in, void *out, void *key);
 #define KEY_LEFT 24u
 #define KEY_DOWN 25u
 #define KEY_CLR 30u
+#define KEY_SELL 8u
 #define KEY_SELR 9u
 #define KEY_EDIT 28u
 #define KEY_FUNC 19u

@@ -19,6 +19,8 @@ void ct_enter(void)
         ct_amt = 32;
     }
     ct_dst = (u8)((ms_vec_edit + 1u) & 3u);
+    pr_confirm = 0;
+    rst_state = 0;
     pf_set_status("");
     state = S_CORNER;
 }
@@ -123,7 +125,11 @@ void draw_corner(void *canvas)
     str_append_lim(line, "CORNER ", LINE_END);
     c[0] = (char)('A' + (ms_vec_edit & 3u));
     str_append_lim(line, c, LINE_END);
-    ui_chrome(canvas, launcher_text, line, "OK:DO");
+    {
+        static const char *const OKH[5] = {"OK:MUTATE", "OK:UNDO", "OK:COPY", "OK:INIT", "OK:RENAME"};
+
+        ui_chrome(canvas, launcher_text, line, OKH[ct_row]);
+    }
     for (i = 0; i < 5u; i++) {
         int y = UI_CORNER_FIRST_Y + (int)i * UI_LIST_ROW_STEP12;
 
@@ -140,5 +146,7 @@ void draw_corner(void *canvas)
         ui_list_pick_row(launcher_text, canvas, y, i == ct_row, 6, line);
     }
     ui_text(launcher_text, canvas, pf_status, 4, 80, G_MID);
-    ui_text(launcher_text, canvas, "L/R:SET  CLR:BACK", 4, 96, G_DIM);
+    ui_text(launcher_text, canvas,
+             ct_row == 0u || ct_row == 2u ? "L/R:SET  CLR:BACK" : "CLR:BACK",
+             4, 96, G_DIM);
 }

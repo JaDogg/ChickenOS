@@ -49,7 +49,6 @@ static void start_name(void)
     name_owner = 8;
     su_name_default();
     name_edit_bind(su_name, &su_ncur, 1);
-    ut_page = 0;
     state = S_NAME;
 }
 
@@ -121,8 +120,8 @@ void draw_util(void *canvas)
 
     if (ut_page == 0u) {
         static const char *const NAME[SU_MODES] = {"TRIM", "APPEND", "SHIFT", "FLIP", "HUMANISE"};
-        static const char *const INFO[SU_MODES] = {"CUT LEADING/TRAILING RESTS", "JOIN TWO FILES END TO END",
-                                                   "PITCH UP/DN  TIME L/R", "REVERSE TIME / PITCH",
+        static const char *const INFO[SU_MODES] = {"TRIM EDGE RESTS", "JOIN TWO FILES",
+                                                   "PITCH UP/DN TIME L/R", "REVERSE TIME / PITCH",
                                                    "VEL + MICRO TIMING"};
 
         ui_chrome(canvas, launcher_text, "SMF UTIL", "OK:OPEN");
@@ -139,7 +138,7 @@ void draw_util(void *canvas)
         static const char *const HL[HM_N] = {"VEL", "TIME", "GATE", "SEED"};
 
         if (ut_mode == SU_HUM) {
-            ui_chrome(canvas, launcher_text, "HUMANISE", "OK:APPLY");
+            ui_chrome(canvas, launcher_text, "HUMANISE", "OK:HUM");
             for (i = 0; i < HM_N; i++) {
                 unsigned v = i == 0 ? hm_vel : i == 1 ? hm_time : i == 2 ? hm_gate : hm_seed;
 
@@ -168,11 +167,11 @@ void draw_util(void *canvas)
             num_text(line, (unsigned)((sh_ticks < 0 ? -sh_ticks : sh_ticks) / SIXTEENTH));
             str_append_n(line, "/16", 3u);
             ui_text(launcher_text, canvas, line, 4, 44, G_HI);
-            ui_text(launcher_text, canvas, "UP/DN:SEMITONE L/R:1/16", 4, 66, G_DIM);
+            ui_text(launcher_text, canvas, "UP/DN:SEMI L/R:1/16", 4, 66, G_DIM);
         } else {
             static const char *const FL[SU_FL_N] = {"TIME (L/R)", "PITCH (UP/DN)", "BOTH"};
 
-            ui_chrome(canvas, launcher_text, "FLIP", "OK:NAME");
+            ui_chrome(canvas, launcher_text, "FLIP", "OK:FLIP");
             for (i = 0; i < SU_FL_N; i++) {
                 ui_list_pick_row(launcher_text, canvas, UI_PICK_FIRST_Y + (int)i * UI_LIST_ROW_STEP12,
                                  i == fl_pick, 5, FL[i]);
@@ -190,7 +189,8 @@ void draw_util(void *canvas)
               : ut_mode == SU_APPEND ? (su_picked() ? "APPEND: NEXT" : "APPEND: FIRST")
               : ut_mode == SU_SHIFT ? "SHIFT: PICK"
               : ut_mode == SU_FLIP ? "FLIP: PICK" : "HUMANISE: PICK",
-              "OK:PICK");
+              ut_mode == SU_TRIM ? "OK:TRIM"
+              : ut_mode == SU_APPEND ? "OK:APPEND" : "OK:PICK");
     for (i = 0; i < UT_ROWS && first + i < n; i++) {
         line[0] = 0;
         str_append_n(line, su_name_at(first + i), 20u);

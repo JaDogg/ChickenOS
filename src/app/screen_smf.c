@@ -16,8 +16,9 @@ void draw_smf(void *canvas)
     u8 inv;
     u8 icon;
     const char *st;
+    const char *hint = smf_export_ok() ? "OK:NAME" : "";
 
-    ui_chrome(canvas, launcher_text, "SMF EXPORT", "OK NAME");
+    ui_chrome(canvas, launcher_text, "SMF EXPORT", hint);
     if (smf_src_kind != 0xFFu) {
         ui_text(launcher_text,canvas, "PROJECT SEQUENCE", 4, 18, G_DIM);
         line[0] = 0;
@@ -33,9 +34,13 @@ void draw_smf(void *canvas)
     } else {
         ui_text(launcher_text,canvas, "NO TRACKS FOUND", 4, 32, G_HI);
         ui_text(launcher_text,canvas, "OPEN A PROJECT", 4, 46, G_DIM);
+        ui_text(launcher_text,canvas, "CLR:BACK", 4, 101, G_DIM);
         return;
     }
     st = smf_status;
+    if (!smf_export_ok()) {
+        st = "NO NOTES";
+    }
     inv = 0;
     icon = ICON_MIDI;
     if (st[0] == 'S' && st[1] == 'M' && st[2] == 'F' && st[3] == ' ') {
@@ -49,9 +54,9 @@ void draw_smf(void *canvas)
     }
     ui_icon(icon, 4, 78, G_HI);
     if (inv) {
-        ui_inv(launcher_text, canvas, smf_status, 20, 104, 78);
+        ui_inv(launcher_text, canvas, st, 20, 104, 78);
     } else {
-        ui_text(launcher_text,canvas, smf_status, 20, 78, G_MID);
+        ui_text(launcher_text,canvas, st, 20, 78, G_MID);
     }
     line[0] = 0;
     for (i = 0; i < 8u; i++) {
@@ -68,19 +73,13 @@ void draw_smf(void *canvas)
             break;
         }
     }
-    ui_text(launcher_text,canvas, line, 4, 96, G_DIM);
-    line[0] = 0;
-    str_append_lim(line, seq_track_name(smf_src_kind), LINE_END);
-    str_append_lim(line, seq_track_inst(smf_src_kind) ? " INST S" : " DRUM S", LINE_END);
-    str_append_u32(line, smf_src_seq + 1u);
-    str_append_lim(line, " N", LINE_END);
-    str_append_u32(line, smf_src_notes);
-    ui_text(launcher_text,canvas, line, 4, 87, G_MID);
+    ui_text(launcher_text,canvas, line, 4, 88, G_DIM);
+    ui_text(launcher_text,canvas, "CLR:BACK", 4, 101, G_DIM);
 }
 
 void smf_key(u32 bit)
 {
-    if (bit == KEY_OK && smf_src_kind < SEQ_KINDS) {
+    if (bit == KEY_OK && smf_export_ok()) {
         name_owner = 1;
         smf_name_default();
         name_edit_bind(smf_name_base, &smf_name_cursor, 1);
@@ -89,7 +88,9 @@ void smf_key(u32 bit)
         smf_pick_move(0, 1);
     } else if (bit == KEY_DOWN) {
         smf_pick_move(0, -1);
-    } else if (bit == KEY_LEFT || bit == KEY_RIGHT) {
+    } else if (bit == KEY_LEFT) {
+        smf_pick_move(-1, 0);
+    } else if (bit == KEY_RIGHT) {
         smf_pick_move(1, 0);
     } else if (bit == KEY_CLR) {
         state = S_MENU;

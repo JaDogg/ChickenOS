@@ -163,7 +163,14 @@ int smf_stream(smf_source src, const void *sctx, unsigned last_tick,
         }
         track_body(&count, track, src, sctx, last_tick, step_ticks); /* length first */
         chunk_header(&o, count.total);
-        track_body(&o, track, src, sctx, last_tick, step_ticks);
+        {
+            unsigned before = o.total;
+
+            track_body(&o, track, src, sctx, last_tick, step_ticks);
+            if (o.total - before != count.total) {
+                o.failed = 1; /* live data changed between the count and write passes */
+            }
+        }
     }
     flush(&o);
     return o.failed;

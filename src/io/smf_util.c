@@ -4,6 +4,7 @@
 #include "smf_gen.h"
 #include "core/stock.h"
 #include "core/str.h"
+#include "core/file_replace.h"
 #include "file_browse.h"
 
 #define TOP "SmplTrek/Pool"
@@ -208,12 +209,17 @@ static u32 write_path(const char *path)
     if (fil == 0 || FILE_CLOSE(fil) != 0u) {
         return 1u;
     }
-    (void)FILE_UNLINK(path);
+    if (FILE_UNLINK(path) != 0u) {
+        return 1u; /* old file still there: appending would corrupt it */
+    }
     fil = FILE_OPEN(path, FS_MODE_APPEND);
     if (fil == 0) {
         return 1u;
     }
     r = (u32)se_write(&song, filebuf, sizeof filebuf, to_file, fil);
+    if (r == 0u) {
+        r = (u32)FILE_SYNC(fil);
+    }
     if (FILE_CLOSE(fil) != 0u || r != 0u) {
         return 2u;
     }
@@ -226,15 +232,17 @@ static int write_result(void)
         set_status("NOTHING TO WRITE");
         return 2;
     }
+    (void)FILE_MKDIR("SmplTrek");
+    (void)FILE_MKDIR("SmplTrek/Pool");
+    (void)FILE_MKDIR("SmplTrek/Pool/SMF");
     if (write_path(path_tmp) != 0u) {
         set_status("TMP ERR");
         return 2;
     }
-    if (write_path(path_dst) != 0u) {
+    if (file_replace(path_tmp, path_dst) != 0u) {
         set_status("KEEP TMP");
         return 2;
     }
-    (void)FILE_UNLINK(path_tmp);
     set_status("WROTE");
     return 0;
 }

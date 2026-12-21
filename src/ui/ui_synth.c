@@ -130,7 +130,13 @@ void ui_synth_draw(void *canvas, u8 tab, u8 page, UiTextFn text)
     if (page >= np) {
         page = 0;
     }
-    ui_title(text, canvas, "SYNTH", tb->name, page, np, tab, ST_NTAB);
+    if (tb->pic == SPIC_PRE) {
+        ui_title(text, canvas, "VEC PRESETS", 0, page, np, tab, ST_NTAB);
+    } else if (tb->pic == SPIC_VEC && page == ST_VEC_PRESET_PAGE) {
+        ui_title(text, canvas, "ENG PRESETS", 0, page, np, tab, ST_NTAB);
+    } else {
+        ui_title(text, canvas, "SYNTH", tb->name, page, np, tab, ST_NTAB);
+    }
     if (tb->pic == SPIC_PRE || (tb->pic == SPIC_VEC && page == ST_VEC_PRESET_PAGE)) {
         /* the launcher draws the preset lists */
         ui_fnbar(text, canvas, "<>", "OK:LOAD");
@@ -227,6 +233,13 @@ void ui_synth_knob(u8 tab, u8 page, u8 enc, int delta)
     u8 pi;
     int v, hi, d, corner = -1;
 
+    if (delta == 0) {
+        return;
+    }
+    if (tab == SPIC_PRE || (tab == SPIC_VEC && page == ST_VEC_PRESET_PAGE)) {
+        pr_confirm = 0;
+        rst_state = 0;
+    }
     if (tab >= ST_NTAB || page >= STABS[tab].npage || enc > 3u) {
         return;
     }
@@ -303,15 +316,16 @@ void ui_synth_screen_key(u32 bit)
             sub = (u8)(sub + 1u < np ? sub + 1u : 0u);
         }
     } else if (bit == KEY_EDIT && tab == SPIC_VEC) {
+        pr_confirm = 0;
+        rst_state = 0;
         ct_enter();
     } else if (bit == KEY_CLR) {
         ms_render_abort();
         fx_audition_restore();
         state = S_MENU;
     }
-    if (on_engine_presets() && (bit == KEY_UP || bit == KEY_DOWN)) {
-        ep_row = (u8)(bit == KEY_UP ? EP_ROWS - 1u : 0u);
-        ep_enter();
+    if (bit == KEY_LEFT || bit == KEY_RIGHT) {
+        pr_confirm = 0;
     }
     if (tab == SPIC_PRE && sub == 0u && (bit == KEY_LEFT || bit == KEY_RIGHT)) {
         pr_enter();
@@ -323,6 +337,9 @@ void ui_synth_value_turn(int delta)
     u32 next = delta > 0 ? KEY_DOWN : KEY_UP;
     u32 more = delta > 0 ? KEY_RIGHT : KEY_LEFT;
 
+    if (delta == 0) {
+        return;
+    }
     if (state == S_MENU) {
         menu_key(next);
     } else if (state == S_WAV) {
@@ -341,8 +358,10 @@ void ui_synth_value_turn(int delta)
         ct_key(ct_row == 0u || ct_row == 2u ? more : next);
     } else if (state == S_SYNTH) {
         if (on_engine_presets()) {
+            rst_state = 0;
             ep_key(next);
         } else if (tab == SPIC_PRE) {
+            rst_state = 0;
             preset_key(next, 0);
         } else {
             u8 enc = tab == SPIC_VEC && sub == 0u ? ms_vec_edit : ui_synth_focus();
