@@ -160,8 +160,8 @@ void ui_synth_draw(void *canvas, u8 tab, u8 page, UiTextFn text)
     }
     if (tb->pic == SPIC_VEC) {
         static char lab[4][12];
-        int px = 5 + (int)(((u32)ms_cfg.dna_mutate * 52u) >> 7);
-        int py = 17 + (int)(((u32)ms_cfg.dna_evolve * 48u) >> 7);
+        int px = 5 + (int)(((u32)ms_cfg.vec_x * 52u) >> 7);
+        int py = 17 + (int)(((u32)ms_cfg.vec_y * 48u) >> 7);
 
         gfx_rect(4, 16, 56, 52, 6);
         gfx_dots_h(4, 59, 42, 3);
@@ -181,8 +181,8 @@ void ui_synth_draw(void *canvas, u8 tab, u8 page, UiTextFn text)
             gfx_fill(px - 2, py - 2, 5, 5, 15);
         }
         for (i = 0; i < 4u; i++) {
-            u8 sl = i == 0u ? ms_cfg.dna_save : i == 1u ? ms_cfg.dna_load
-                  : i == 2u ? ms_cfg.dna_brda : ms_cfg.dna_brdb;
+            u8 sl = i == 0u ? ms_cfg.vec_a : i == 1u ? ms_cfg.vec_b
+                  : i == 2u ? ms_cfg.vec_c : ms_cfg.vec_d;
 
             lab[i][0] = (char)('A' + i);
             lab[i][1] = ' ';
@@ -254,8 +254,8 @@ void ui_synth_knob(u8 tab, u8 page, u8 enc, int delta)
     if (synth_pkind(pi) != K_ENUM && synth_pkind(pi) != K_ONOFF) {
         d = (delta > 3 || delta < -3) ? delta * 4 : delta;
     }
-    if (pi == PI_DNA_SAVE || pi == PI_DNA_LOAD || pi == PI_DNA_BRDA || pi == PI_DNA_BRDB) {
-        corner = pi == PI_DNA_SAVE ? 0 : pi == PI_DNA_LOAD ? 1 : pi == PI_DNA_BRDA ? 2 : 3;
+    if (pi == PI_VEC_A || pi == PI_VEC_B || pi == PI_VEC_C || pi == PI_VEC_D) {
+        corner = pi == PI_VEC_A ? 0 : pi == PI_VEC_B ? 1 : pi == PI_VEC_C ? 2 : 3;
         if (corner == (int)ms_vec_edit) {
             ms_vec_commit();
         }

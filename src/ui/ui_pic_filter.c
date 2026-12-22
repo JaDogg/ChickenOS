@@ -34,6 +34,9 @@ void pic_filter(const u8 *c)
         case 0: y = lp_shape(x, cx, r, pl); break;
         case 1: y = (x < cx) ? lp_shape(123 - x, 123 - cx, r, pl) : lp_shape(x, cx, r, pl); break; /* BP */
         case 2: y = lp_shape(123 - x, 123 - cx, r, pl); break;           /* HP = mirror */
+        case 4: /* ladder: LP24 with a resonant spike */
+            y = lp_shape(x, cx, r, 4) - (iabs(x - cx) < 4 ? r / 24 : 0);
+            break;
         default:
             if (type == 6) y = 10 + (iabs(x - cx) < 6 ? 30 - 5 * iabs(x - cx) : 0);   /* notch */
             else y = 10 - (iabs(x - cx) < 8 ? r * (8 - iabs(x - cx)) / 64 : 0);        /* peak */

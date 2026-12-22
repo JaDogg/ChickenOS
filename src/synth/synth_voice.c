@@ -118,7 +118,7 @@ static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
     voice_set_pitch(v, c, note_freq(v->note));
     v->bq_cut = 0.0f;
     for (i = 0; i < 7u; i++) {
-        v->va_osc[i].phase = 0;
+        v->va_osc[i].phase = 0; /* randomised below, once the note seed exists */
     }
     v->fm_car.phase = 0;
     v->fm_mod.phase = 0;
@@ -132,6 +132,7 @@ static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
     v->sync_osc.phase = 0;
     v->nz_tone_lp.y = 0.0f;
     v->svf1.s1 = 0.0f; v->svf1.s2 = 0.0f;
+    v->lad_z[0] = v->lad_z[1] = v->lad_z[2] = v->lad_z[3] = 0.0f;
     v->svf2.s1 = 0.0f; v->svf2.s2 = 0.0f;
     v->bq.x1 = 0.0f; v->bq.x2 = 0.0f; v->bq.y1 = 0.0f; v->bq.y2 = 0.0f;
     v->nz_lp.y = 0.0f;
@@ -146,7 +147,7 @@ static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
     v->lfo_hold[0] = 0.0f; v->lfo_hold[1] = 0.0f; v->lfo_hold[2] = 0.0f; v->lfo_hold[3] = 0.0f;
     enaga_compressor_init(&v->comp, ms_rate_f);
     /* Noise seed: clock ticks ^ tempo word ^ note (the V1 seed recipe). */
-    v->noise_state = MS_NOISE_SEED ^ (u32)v->note;
+    v->noise_state = MS_NOISE_SEED ^ ((u32)v->note * 0x9E3779B1u) ^ ((u32)v->vel * 0x85EBCA6Bu);
     if (v->noise_state == 0u) {
         v->noise_state = 0x12345678u;
     }
@@ -154,9 +155,63 @@ static void voice_reset_dsp(ms_voice_t *v, const ms_config_t *c)
     if (v->lfo_noise_state == 0u) {
         v->lfo_noise_state = 0x85EBCA6Bu;
     }
+    /* Analog feel: every note starts the VA saws at random phases and a hair
+     * off pitch (+/-2 cents), so the same note is never quite identical. */
+    {
+        uint32_t r = v->noise_state ^ 0xC2B2AE35u;
+
+        if (r == 0u) {
+            r = 0x27D4EB2Fu;
+        }
+        for (i = 0; i < 7u; i++) {
+            v->va_osc[i].phase = enaga_xorshift(&r) >> 3; /* within 1/8 turn: at zero detune stacked sines must not cancel */
+        }
+        v->va_drift = enaga_bipolar(enaga_xorshift(&r)) * 0.02f;
+        for (i = 0; i < 7u; i++) {
+            v->va_saw_off[i] = enaga_bipolar(enaga_xorshift(&r)) * 0.01f;
+        }
+        v->sync_osc.phase = enaga_xorshift(&r);
+        v->va_wcur = 0.0f;
+        v->va_wtgt = enaga_bipolar(enaga_xorshift(&r)) * 0.01f;
+        v->drift_rng = r;
+    }
 }
 
 /* Played note + octave shift (oct 3 = none), clamped to MIDI range. */
+/* VA ladder: four TPT one-poles with tanh-saturated feedback, solved with zero delay.
+ * fc_n = cutoff / sample rate, q = 0.707-8. Feedback reaches 4 (self-oscillation) near
+ * the top of the RESO range. z holds the four stage states. */
+static float soft_clip(float x)
+{
+    if (x > 3.0f) return 1.0f;
+    if (x < -3.0f) return -1.0f;
+    return x * (27.0f + x * x) / (27.0f + 9.0f * x * x);
+}
+
+void ms_ladder_process(float *z, float fc_n, float q, float *buf, int n)
+{
+    float g = enaga_tan_pi(fc_n);
+    float gg = g / (1.0f + g);
+    float fb = 4.2f * (q - 0.7071f) / 7.2929f;
+    float g2 = gg * gg, g3 = g2 * gg, g4 = g3 * gg;
+    float inv = enaga_reciprocal(1.0f + fb * g4);
+    float a = 1.0f - gg;
+    int i;
+
+    for (i = 0; i < n; i++) {
+        float s = g3 * a * z[0] + g2 * a * z[1] + gg * a * z[2] + a * z[3];
+        float u = soft_clip((buf[i] - fb * s) * inv);
+        int j;
+        for (j = 0; j < 4; j++) {
+            float vv = (u - z[j]) * gg;
+            float o = vv + z[j];
+            z[j] = o + vv;
+            u = o;
+        }
+        buf[i] = u;
+    }
+}
+
 static u8 oct_note(const ms_config_t *c, u8 note)
 {
     int n = (int)note + 12 * ((int)c->oct - 3);
@@ -397,7 +452,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         u32 i;
         u32 stack_count = 1u;
         u32 rel_at = 0xFFFFFFFFu;
-        float va_dt, va_inv_dt, va_level, va_width;
+        float va_dt, va_inv_dt, va_level, va_width, saw_off_scale;
         float fm_index, fm_level, nz_level;
         float plfo_v, alfo_v, flfo_v, mlfo_v;
         float feg_level, meg_level, cut_hz, q;
@@ -449,7 +504,7 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         {
             float semi = plfo_v * knob01(c->plfo_depth) * 12.0f;
             float ratio = enaga_semitones(semi);
-            va_dt = dt_clamp(v->dt_va * ratio);
+            va_dt = dt_clamp(v->dt_va * ratio * enaga_semitones(v->va_drift));
             va_inv_dt = enaga_reciprocal(va_dt);
         }
         /* --- VA (skipped for WARP: it renders after the FM loop, below) --- */
@@ -463,6 +518,20 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         va_level = knob01(c->va_level);
         va_width = 0.05f + knob01(c->va_pulsew) * 0.9f;
         enaga_clear(sub_va, (int)m);
+        {   /* slow wander: glide (~2 s) to a random target, then pick the next */
+            float d = v->va_wtgt - v->va_wcur;
+
+            v->va_wcur += d * enaga_clamp((float)m * ms_inv_rate * 0.5f, 0.0f, 1.0f);
+            if (d < 0.0005f && d > -0.0005f) {
+                v->va_wtgt = enaga_bipolar(enaga_xorshift(&v->drift_rng)) * 0.01f;
+            }
+            va_dt = dt_clamp(va_dt * enaga_semitones(v->va_wcur));
+            va_inv_dt = enaga_reciprocal(va_dt);
+        }
+        /* Per-saw offsets fade in with the detune knob: at zero detune stacked
+         * oscillators must stay locked or sines would beat to silence. */
+        saw_off_scale = enaga_clamp(((float)c->va_detune - 64.0f) * (1.0f / 16.0f), -1.0f, 1.0f);
+        saw_off_scale = saw_off_scale < 0.0f ? -saw_off_scale : saw_off_scale;
         if (combine != MS_COMBINE_WARP) {
             /* SYNC 0-127 blends the free stack into the synced oscillator. */
             float synced = combine == MS_COMBINE_SYNC ? 1.0f : knob01(c->va_sync);
@@ -483,7 +552,8 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
                     /* Per-voice detune in semitones: the knob's +/-50
                      * cents spread across the stack. */
                     float semi_off = ((float)i - (float)(stack_count - 1u) * 0.5f)
-                                   * detune_semi(c->va_detune) * 0.5f;
+                                   * detune_semi(c->va_detune) * 0.5f
+                                   + v->va_saw_off[i] * saw_off_scale;
                     float dt_i = dt_clamp(va_dt * enaga_semitones(semi_off));
                     enaga_oscillator_add(&v->va_osc[i], sub_va, (int)m,
                                          (int)c->va_wave, dt_i,
@@ -690,6 +760,9 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
             case MS_FILT_HP24:
                 enaga_svf_cascade(&v->svf1, &v->svf_c, &v->svf2, &v->svf_c,
                                   ENAGA_SVF_HIGH, w, w, (int)m);
+                break;
+            case MS_FILT_LADDER:
+                ms_ladder_process(v->lad_z, cut_hz * ms_inv_rate, q, w, (int)m);
                 break;
             case MS_FILT_NOTCH:
             case MS_FILT_PEAK:

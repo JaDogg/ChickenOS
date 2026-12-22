@@ -27,8 +27,8 @@ void ct_enter(void)
 
 static ms_config_t *ct_slot(u32 j)
 {
-    u8 v = j == 0u ? ms_cfg.dna_save : j == 1u ? ms_cfg.dna_load
-         : j == 2u ? ms_cfg.dna_brda : ms_cfg.dna_brdb;
+    u8 v = j == 0u ? ms_cfg.vec_a : j == 1u ? ms_cfg.vec_b
+         : j == 2u ? ms_cfg.vec_c : ms_cfg.vec_d;
 
     return &ms_slots[v & 7u];
 }

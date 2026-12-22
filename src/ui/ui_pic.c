@@ -39,7 +39,7 @@ unsigned ms_param_ms(int pi, int v)
 
 int enum_idx(int tbl, int v)
 {
-    static const u8 MAXV[4] = { 3, 7, 4, 8 };
+    static const u8 MAXV[4] = { 3, 8, 4, 8 };
     if (v < 0) v = 0;
     if (v > MAXV[tbl & 3]) v = MAXV[tbl & 3];
     return v;

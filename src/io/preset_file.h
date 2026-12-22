@@ -8,7 +8,7 @@
  *   ENGINE  SmplTrek/Preset/ENG_NN.PRS  the edit-buffer voice (params 0..63),
  *           no vector params, plus an 8-char name.
  *   VECTOR  SmplTrek/Preset/VEC_NN.PRS  a preset name, 4 corner voices + vector
- *           settings (params 65..78: DNA slot map, X/Y, seed, render, X/Y LFOs) and
+ *           settings (params 65..78: corner slot map, X/Y, mode, render, X/Y LFOs) and
  *           the 4 corner names as shown (custom name, else the slot label).
  * Param order is MS_PARAM order; counts are stored so the config can grow.
  * ENGINE: "CHKE" ver cnt name[8] params[cnt]

@@ -7,8 +7,8 @@
 #define E4 {NP,NP,NP,NP}
 
 const stab_t STABS[ST_NTAB] = {
-    {"VECTOR", 5, SPIC_VEC, {R4(PI_DNA_SAVE,PI_DNA_LOAD,PI_DNA_BRDA,PI_DNA_BRDB),
-                              R4(PI_DNA_MUTATE,PI_DNA_EVOLVE,PI_DNA_SEED,NP),
+    {"VECTOR", 5, SPIC_VEC, {R4(PI_VEC_A,PI_VEC_B,PI_VEC_C,PI_VEC_D),
+                              R4(PI_VEC_X,PI_VEC_Y,PI_VEC_MODE,NP),
                               R4(PI_VEC_XDEPTH,PI_VEC_XRATE,PI_VEC_YDEPTH,PI_VEC_YRATE),
                               R4(PI_VEC_XWAVE,PI_VEC_YWAVE,NP,NP), E4}},
     {"OSC", 3, SPIC_OSC, {R4(PI_VA_WAVE,PI_VA_PULSEW,PI_VA_DETUNE,PI_VA_STACK),
@@ -54,8 +54,8 @@ const char PLAB[ST_NPARAM][5] = {
     [PI_ALFO_WAVE]="WAVE",[PI_ALFO_RATE]="RATE",[PI_ALFO_DEPTH]="DEP",[PI_ALFO_DEST]="DEST",
     [PI_FLFO_WAVE]="WAVE",[PI_FLFO_RATE]="RATE",[PI_FLFO_DEPTH]="DEP",[PI_FLFO_DEST]="DEST",[PI_OCT]="OCT",
     [PI_MLFO_WAVE]="WAVE",[PI_MLFO_RATE]="RATE",[PI_MLFO_DEPTH]="DEP",[PI_MLFO_DEST]="DEST",[PI_OSC2_ENG]="ENG",
-    [PI_DNA_SAVE]="A",[PI_DNA_LOAD]="B",[PI_DNA_BRDA]="C",[PI_DNA_BRDB]="D",
-    [PI_DNA_MUTATE]="X",[PI_DNA_EVOLVE]="Y",[PI_DNA_SEED]="MODE",
+    [PI_VEC_A]="A",[PI_VEC_B]="B",[PI_VEC_C]="C",[PI_VEC_D]="D",
+    [PI_VEC_X]="X",[PI_VEC_Y]="Y",[PI_VEC_MODE]="MODE",
     [PI_RND_PITCH]="PTCH",[PI_RND_SECS]="LEN",[PI_RND_NAME]="QUAL",
     [PI_VEC_XDEPTH]="XDEP",[PI_VEC_XRATE]="XRAT",[PI_VEC_YDEPTH]="YDEP",[PI_VEC_YRATE]="YRAT",
     [PI_VEC_XWAVE]="XWAV",[PI_VEC_YWAVE]="YWAV",
@@ -80,8 +80,8 @@ const pmeta_t PMETA[ST_NPARAM] = {
     [PI_FLFO_WAVE]={K_ENUM,6},[PI_FLFO_RATE]={K_LFORATE,0},[PI_FLFO_DEPTH]={K_PCT,0},[PI_FLFO_DEST]={K_ENUM,8},[PI_OCT]={K_ENUM,11},
     [PI_MLFO_WAVE]={K_ENUM,6},[PI_MLFO_RATE]={K_LFORATE,0},[PI_MLFO_DEPTH]={K_PCT,0},[PI_MLFO_DEST]={K_ENUM,8},
     [PI_OSC2_ENG]={K_ENUM,16},
-    [PI_DNA_SAVE]={K_SLOT,0},[PI_DNA_LOAD]={K_SLOT,0},[PI_DNA_BRDA]={K_SLOT,0},[PI_DNA_BRDB]={K_SLOT,0},
-    [PI_DNA_MUTATE]={K_PCT,0},[PI_DNA_EVOLVE]={K_PCT,0},[PI_DNA_SEED]={K_ENUM,9},
+    [PI_VEC_A]={K_SLOT,0},[PI_VEC_B]={K_SLOT,0},[PI_VEC_C]={K_SLOT,0},[PI_VEC_D]={K_SLOT,0},
+    [PI_VEC_X]={K_PCT,0},[PI_VEC_Y]={K_PCT,0},[PI_VEC_MODE]={K_ENUM,9},
     [PI_RND_PITCH]={K_NOTE,0},[PI_RND_SECS]={K_SEC,0},[PI_RND_NAME]={K_ENUM,10},
     [PI_VEC_XDEPTH]={K_SIGNED,0},[PI_VEC_XRATE]={K_LFORATE,0},
     [PI_VEC_YDEPTH]={K_SIGNED,0},[PI_VEC_YRATE]={K_LFORATE,0},
@@ -93,7 +93,7 @@ static const char *const N_WAVE[] = {"SAW", "PULS", "TRI", "SINE"};
 static const char *const N_STACK[] = {"1", "2", "3", "7"};
 static const char *const N_RATIO[] = {"x1", "x2", "x3"};
 static const char *const N_NZT[] = {"WHT", "DRK"};
-static const char *const N_FILT[] = {"LP12", "LP24", "BP12", "BP24", "HP12", "HP24", "NTCH", "PEAK"};
+static const char *const N_FILT[] = {"LP12", "LP24", "BP12", "BP24", "HP12", "HP24", "NTCH", "PEAK", "LADR"};
 static const char *const N_COMB[] = {"SUM", "FOLD", "RING", "AMIX", "XOR", "SYNC", "GATE", "FLIP", "WARP"};
 static const char *const N_LFOW[] = {"SIN", "TRI", "SAW", "SQR", "S&H"};
 static const char *const N_FMW[] = {"SIN", "SQR"};
@@ -111,7 +111,7 @@ static const char *const N_ENG[] = {"FM", "WV"};
 static const char *N_WVW[WV_N_WAVES]; /* filled from the bank on first use */
 
 static const struct { const char *const *n; u8 maxv; } ENUMS[17] = {
-    {N_WAVE, 3}, {N_STACK, 3}, {N_RATIO, 2}, {N_NZT, 1}, {N_FILT, 7},
+    {N_WAVE, 3}, {N_STACK, 3}, {N_RATIO, 2}, {N_NZT, 1}, {N_FILT, 8},
     {N_COMB, 8}, {N_LFOW, 4}, {N_FMW, 1}, {N_DEST, 3},
     {N_MODE, 1}, {N_QUAL, 2}, {N_OCT, 6}, {N_VECW, 3}, {N_FOCT, 4},
     {N_WVW, WV_N_WAVES - 1}, {N_WVMODE, 7}, {N_ENG, 1},

@@ -77,16 +77,16 @@ void pf_path(u8 kind, u8 slot, char *out)
 /* corner j's voice, same mapping as macro_synth.c vec_slot()/vec_corner() */
 static const ms_config_t *corner_cfg(u32 j)
 {
-    u8 v = j == 0u ? ms_cfg.dna_save : j == 1u ? ms_cfg.dna_load
-         : j == 2u ? ms_cfg.dna_brda : ms_cfg.dna_brdb;
+    u8 v = j == 0u ? ms_cfg.vec_a : j == 1u ? ms_cfg.vec_b
+         : j == 2u ? ms_cfg.vec_c : ms_cfg.vec_d;
 
     return j == (u32)(ms_vec_edit & 3u) ? &ms_cfg : &ms_slots[v & 7u];
 }
 
 static ms_config_t *corner_slot_cfg(u32 j)
 {
-    u8 v = j == 0u ? ms_cfg.dna_save : j == 1u ? ms_cfg.dna_load
-         : j == 2u ? ms_cfg.dna_brda : ms_cfg.dna_brdb;
+    u8 v = j == 0u ? ms_cfg.vec_a : j == 1u ? ms_cfg.vec_b
+         : j == 2u ? ms_cfg.vec_c : ms_cfg.vec_d;
 
     return &ms_slots[v & 7u];
 }

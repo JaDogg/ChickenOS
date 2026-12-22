@@ -6,7 +6,7 @@
 #include "preset_file.h"
 #include "synth_factory_presets.h"
 
-#define CHICKEN_BUILD "R41"
+#define CHICKEN_BUILD "R42"
 
 enum {
     S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG,

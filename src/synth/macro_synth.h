@@ -19,7 +19,7 @@
  *
  * The config is one flat 0-127 parameter space (the Woovebox unified-
  * parameter idea, our own flavour): every parameter is a u8 in
- * ms_config_t, and ms_param_ptrs[] points at each one so BREED and
+ * ms_config_t, and ms_param_ptrs[] points at each one so the corner blend and
  * MUTATE can walk the whole voice without knowing the field names.
  */
 
@@ -72,6 +72,7 @@ enum {
     MS_FILT_HP24,
     MS_FILT_NOTCH,
     MS_FILT_PEAK,
+    MS_FILT_LADDER, /* VA 4-pole ladder: saturating, self-oscillating */
     MS_FILT_COUNT
 };
 
@@ -125,7 +126,7 @@ typedef struct {
     u8 mix_crush;  /* CRSH bit crush: 0 off, 1 (12 bit) to 127 (2 bit) */
     u8 mix_master; /* 0-127 */
     /* FILTER page 1 */
-    u8 flt_type;   /* 0-7: filter type */
+    u8 flt_type;   /* 0-8: filter type */
     u8 flt_cut;    /* 0-127: cutoff 20 Hz-18 kHz, log */
     u8 flt_reso;   /* 0-127: Q 0.707-8 */
     u8 flt_keytrk; /* 0-127: key-track 0-100% */
@@ -151,14 +152,14 @@ typedef struct {
     /* OSC page 3 */
     u8 oct;        /* 0-6: octave shift -3..+3, 3 = none (applied to the played note) */
     u8 osc2_engine; /* 0 FM, 1 WV: how the fm_* bytes below are read */
-    /* DNA pages */
-    u8 dna_save;   /* slot to save the live config to */
-    u8 dna_load;   /* slot to load into the live config */
-    u8 dna_brda;   /* breed parent A slot */
-    u8 dna_brdb;   /* breed parent B slot */
-    u8 dna_mutate; /* 0-127: mutation amount */
-    u8 dna_evolve; /* 0/1: evolve on re-arm / new note */
-    u8 dna_seed;   /* seed display (the live seed, low byte) */
+    /* VECTOR page */
+    u8 vec_a;      /* RAM slot (0-7) of corner A */
+    u8 vec_b;      /* RAM slot of corner B */
+    u8 vec_c;      /* RAM slot of corner C */
+    u8 vec_d;      /* RAM slot of corner D */
+    u8 vec_x;      /* 0-127: vector X position */
+    u8 vec_y;      /* 0-127: vector Y position */
+    u8 vec_mode;   /* 0 MORPH (blend one voice), 1 XFADE (up to four voices) */
     /* RENDER page */
     u8 rnd_pitch;  /* render pitch, MIDI note (last auditioned pad note) */
     u8 rnd_secs;   /* 1-127 seconds */
@@ -182,7 +183,7 @@ typedef struct {
 #define wv_oct_b  fm_oct    /* B octave vs A: same codes as FOCT */
 #define wv_level  fm_level
 
-/* Number of breedable/mutable parameters: every u8 in the config above. */
+/* Number of blendable/mutable parameters: every u8 in the config above. */
 #define MS_PARAM_COUNT 86u
 
 /* --- render states --- */
@@ -202,12 +203,17 @@ typedef struct {
     enaga_oscillator fm_car;
     enaga_oscillator fm_mod;
     uint32_t noise_state;
+    float va_drift;     /* per-note VA pitch offset, semitones (analog-style, +/-0.02) */
+    float va_saw_off[7]; /* per-saw fixed offset, semitones (+/-0.01), added to the stack spread */
+    float va_wcur, va_wtgt; /* slow random pitch wander, semitones (+/-0.01, ~2 s glide) */
+    uint32_t drift_rng; /* generator for the wander targets */
     float fm_prev;      /* FM feedback memory */
     float sync_carry;   /* enaga_oscillator_sync_add carry */
     u32 sub_phase;      /* sub sine phase (32-bit fraction of a turn) */
     /* filter */
     enaga_svf svf1, svf2;
     enaga_svf_coefficients svf_c;
+    float lad_z[4];   /* ladder stage states */
     enaga_biquad bq;
     enaga_biquad_coefficients bq_c;
     float bq_cut, bq_q, bq_rate; /* what bq_c was designed for */
@@ -291,7 +297,7 @@ typedef struct {
 /* --- API: config --- */
 void ms_config_defaults(ms_config_t *c);
 void ms_config_copy(ms_config_t *dst, const ms_config_t *src);
-/* The flat 0-127 array BREED/MUTATE walk: byte offsets of each
+/* The flat 0-127 array blend/MUTATE walk: byte offsets of each
  * parameter inside ms_config_t (offsetof), defined in synth_config.c.
  * MS_PARAM(c, i) is the i-th parameter of config c. */
 extern const u16 ms_param_offsets[MS_PARAM_COUNT];
@@ -309,8 +315,8 @@ void ms_vec_load_edit(void);
 void ms_vec_set_edit(u8 j);
 void ms_vec_init(void);
 
-/* --- API: DNA (our flavour of the Woovebox dnA idea) --- */
-void ms_breed(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
+/* --- API: config blend / mutate / slots --- */
+void ms_blend(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
               u8 blend, uint32_t *seed);
 void ms_mutate(ms_config_t *c, u8 amount, uint32_t *seed);
 void ms_slot_save(u8 slot, const ms_config_t *c);

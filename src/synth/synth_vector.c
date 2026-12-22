@@ -15,8 +15,8 @@ extern u8 synth_is_stepped(int pi);
 extern u8 synth_pmax(int pi);
 
 /* ===== vector layer =====
- * Corners A-D = slots dna_save/load/brda/brdb. X = dna_mutate, Y = dna_evolve,
- * MODE = dna_seed (0 MORPH one voice on a blended config, 1 XFADE up to four
+ * Corners A-D = slots vec_a/b/c/d. X = vec_x, Y = vec_y,
+ * MODE = vec_mode (0 MORPH one voice on a blended config, 1 XFADE up to four
  * corner voices). Motion: vec_xdepth/xrate, vec_ydepth/yrate. Quality (live + export): rnd_name
  * (0 HIFI 48k, 1 MID 24k, 2 LOFI 12k). The corner being edited reads
  * ms_cfg (live edit buffer), the others read ms_slots. */
@@ -39,8 +39,8 @@ float vec_phx, vec_phy; /* LFO phases, turns */
 
 static u32 vec_slot(u32 j)
 {
-    u8 v = j == 0u ? ms_cfg.dna_save : j == 1u ? ms_cfg.dna_load
-         : j == 2u ? ms_cfg.dna_brda : ms_cfg.dna_brdb;
+    u8 v = j == 0u ? ms_cfg.vec_a : j == 1u ? ms_cfg.vec_b
+         : j == 2u ? ms_cfg.vec_c : ms_cfg.vec_d;
     return (u32)(v & 7u);
 }
 
@@ -95,9 +95,9 @@ static float vec_axis(u8 knob, u8 depth, u8 rate, u8 wave, float *phase, u32 axi
 
 static void vec_weights_s(u32 frames)
 {
-    float x = vec_axis(ms_cfg.dna_mutate, ms_cfg.vec_xdepth, ms_cfg.vec_xrate,
+    float x = vec_axis(ms_cfg.vec_x, ms_cfg.vec_xdepth, ms_cfg.vec_xrate,
                        ms_cfg.vec_xwave, &vec_phx, 0u, frames);
-    float y = vec_axis(ms_cfg.dna_evolve, ms_cfg.vec_ydepth, ms_cfg.vec_yrate,
+    float y = vec_axis(ms_cfg.vec_y, ms_cfg.vec_ydepth, ms_cfg.vec_yrate,
                        ms_cfg.vec_ywave, &vec_phy, 1u, frames);
     ms_vec_x = (u8)(x + 0.5f);
     ms_vec_y = (u8)(y + 0.5f);
@@ -112,7 +112,7 @@ static void vec_weights(void)
 static void vec_blend(void)
 {
     u32 i, j, best = 0;
-    const u32 lim = (u32)offsetof(ms_config_t, dna_save);
+    const u32 lim = (u32)offsetof(ms_config_t, vec_a);
     const ms_config_t *cc[4];
     ms_config_copy(&vec_cfg, &ms_cfg);
     for (j = 0; j < 4u; j++) {
@@ -161,7 +161,7 @@ void ms_vec_begin(u8 note, u8 vel, u8 q, u8 live)
     if (q > 2u) {
         q = 2u;
     }
-    vec_xf = ms_cfg.dna_seed != 0u;
+    vec_xf = ms_cfg.vec_mode != 0u;
     if (vec_xf && live) {
         q = 2u;
     }
@@ -279,10 +279,10 @@ static void vec_keep_swap(const ms_config_t *src)
     ms_config_t k;
     ms_config_copy(&k, &ms_cfg);
     ms_config_copy(&ms_cfg, src);
-    ms_cfg.dna_save = k.dna_save; ms_cfg.dna_load = k.dna_load;
-    ms_cfg.dna_brda = k.dna_brda; ms_cfg.dna_brdb = k.dna_brdb;
-    ms_cfg.dna_mutate = k.dna_mutate; ms_cfg.dna_evolve = k.dna_evolve;
-    ms_cfg.dna_seed = k.dna_seed;
+    ms_cfg.vec_a = k.vec_a; ms_cfg.vec_b = k.vec_b;
+    ms_cfg.vec_c = k.vec_c; ms_cfg.vec_d = k.vec_d;
+    ms_cfg.vec_x = k.vec_x; ms_cfg.vec_y = k.vec_y;
+    ms_cfg.vec_mode = k.vec_mode;
     ms_cfg.rnd_pitch = k.rnd_pitch; ms_cfg.rnd_secs = k.rnd_secs;
     ms_cfg.rnd_name = k.rnd_name; 
     ms_cfg.vec_xdepth = k.vec_xdepth; ms_cfg.vec_xrate = k.vec_xrate;

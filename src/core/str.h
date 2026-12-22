@@ -46,10 +46,6 @@ typedef enum {
 
 typedef enum {
     ACT_NONE = 0,
-    ACT_SAVE,
-    ACT_LOAD,
-    ACT_BREED,
-    ACT_MUTATE,
     ACT_RENDER
 } UiAct;
 
@@ -132,13 +128,13 @@ enum {
     PI_MLFO_WAVE, PI_MLFO_RATE, PI_MLFO_DEPTH, PI_MLFO_DEST,
     PI_OCT,
     PI_OSC2_ENG,
-    PI_DNA_SAVE,
-    PI_DNA_LOAD,
-    PI_DNA_BRDA,
-    PI_DNA_BRDB,
-    PI_DNA_MUTATE,
-    PI_DNA_EVOLVE,
-    PI_DNA_SEED,
+    PI_VEC_A,
+    PI_VEC_B,
+    PI_VEC_C,
+    PI_VEC_D,
+    PI_VEC_X,
+    PI_VEC_Y,
+    PI_VEC_MODE,
     PI_RND_PITCH,
     PI_RND_SECS,
     PI_RND_NAME,

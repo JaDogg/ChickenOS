@@ -48,6 +48,7 @@ void env_shape_from_knobs(enaga_envelope_shape *s, u8 a, u8 d, u8 sus, u8 r);
 void env_curve(float *buf, u32 m, u8 depth);
 u8 amp_decay_knob(const ms_config_t *c);
 float cutoff_hz(u8 k);
+void ms_ladder_process(float *z, float fc_n, float q, float *buf, int n);
 float q_from_knob(u8 k);
 float detune_semi(u8 k);
 float note_freq(u8 note);

@@ -1,4 +1,4 @@
-// Config defaults, DNA, slots, and knob mapping helpers.
+// Config defaults, blend/mutate, slots, and knob mapping helpers.
 #include <stdint.h>
 #include <stddef.h>
 
@@ -162,13 +162,13 @@ void ms_config_defaults(ms_config_t *c)
     c->flfo_dest = 2;
     c->mlfo_dest = MS_LFO_DEST_MORPH;
     c->osc2_engine = MS_OSC2_FM;
-    c->dna_save = 0;   /* vector corner A slot */
-    c->dna_load = 1;   /* corner B slot */
-    c->dna_brda = 2;   /* corner C slot */
-    c->dna_brdb = 3;   /* corner D slot */
-    c->dna_mutate = 0; /* vector X */
-    c->dna_evolve = 0;
-    c->dna_seed = 0;
+    c->vec_a = 0;   /* vector corner A slot */
+    c->vec_b = 1;   /* corner B slot */
+    c->vec_c = 2;   /* corner C slot */
+    c->vec_d = 3;   /* corner D slot */
+    c->vec_x = 0; /* vector X */
+    c->vec_y = 0;
+    c->vec_mode = 0;
     c->rnd_pitch = 60;
     c->rnd_secs = MS_SECS_DEFAULT;
     c->rnd_name = 0;
@@ -189,7 +189,7 @@ void ms_config_copy(ms_config_t *dst, const ms_config_t *src)
 }
 
 /* The flat 0-127 parameter table: byte offsets into ms_config_t, in
- * page order. BREED and MUTATE walk this table. */
+ * page order. Blend and MUTATE walk this table. */
 #define OFF(f) ((u16)offsetof(ms_config_t, f))
 const u16 ms_param_offsets[MS_PARAM_COUNT] = {
     OFF(va_wave), OFF(va_stack), OFF(va_detune), OFF(va_level),
@@ -210,29 +210,29 @@ const u16 ms_param_offsets[MS_PARAM_COUNT] = {
     OFF(flfo_wave), OFF(flfo_rate), OFF(flfo_depth), OFF(flfo_dest),
     OFF(mlfo_wave), OFF(mlfo_rate), OFF(mlfo_depth), OFF(mlfo_dest),
     OFF(oct), OFF(osc2_engine),
-    OFF(dna_save), OFF(dna_load), OFF(dna_brda), OFF(dna_brdb),
-    OFF(dna_mutate), OFF(dna_evolve), OFF(dna_seed),
+    OFF(vec_a), OFF(vec_b), OFF(vec_c), OFF(vec_d),
+    OFF(vec_x), OFF(vec_y), OFF(vec_mode),
     OFF(rnd_pitch), OFF(rnd_secs), OFF(rnd_name), OFF(vec_xdepth),
     OFF(vec_xrate), OFF(vec_ydepth), OFF(vec_yrate),
     OFF(vec_xwave), OFF(vec_ywave)
 };
 
-/* --- DNA: breed / mutate / slots (our flavour of the Woovebox dnA idea) --- */
+/* --- blend / mutate / slots --- */
 
-static void dna_seed_nz(uint32_t *seed)
+static void rng_seed_nz(uint32_t *seed)
 {
     if (*seed == 0u) {
         *seed = 0xA5A5A5A5u;
     }
 }
 
-void ms_breed(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
+void ms_blend(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
               u8 blend, uint32_t *seed)
 {
-    const u32 lim = (u32)offsetof(ms_config_t, dna_save);
+    const u32 lim = (u32)offsetof(ms_config_t, vec_a);
     u32 i;
 
-    dna_seed_nz(seed);
+    rng_seed_nz(seed);
     for (i = 0; i < MS_PARAM_COUNT; i++) {
         u32 off = ms_param_offsets[i];
         u8 av = MS_PARAM(a, i);
@@ -258,7 +258,7 @@ void ms_breed(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
  * level and the vector/render fields are left alone. */
 void ms_mutate(ms_config_t *c, u8 amount, uint32_t *seed)
 {
-    dna_seed_nz(seed);
+    rng_seed_nz(seed);
     u32 n = 1u + ((u32)amount >> 3);
     u32 step_max = 1u + ((u32)amount >> 2);
     u32 k;
