@@ -66,7 +66,7 @@ for lmod in launcher_state screen_preset screen_kit screen_smf screen_util scree
       -c -o "$BUILD/$lmod.o" "$SRC/app/$lmod.c"
 done
 # shellcheck disable=SC2086
-for smod in synth_config synth_voice synth_vector synth_render wv_bank wv_dsp; do
+for smod in synth_config synth_voice synth_vector synth_render wv_bank wv_dsp chip_dsp; do
   # shellcheck disable=SC2086
   "$BIN/tic6x-elf-gcc" $CFLAGS -Wno-unused-parameter $INC_VEN \
       -c -o "$BUILD/$smod.o" "$SRC/synth/$smod.c"
@@ -99,7 +99,7 @@ OBJS="$BUILD/stubs.o \
     $BUILD/launcher_state.o $BUILD/name_edit.o $BUILD/screen_preset.o $BUILD/screen_kit.o \
     $BUILD/screen_smf.o $BUILD/screen_util.o $BUILD/screen_gen.o $BUILD/screen_corner.o $BUILD/screen_skip.o $BUILD/screen_bounce.o \
     $BUILD/screen_diag.o $BUILD/launcher.o $BUILD/synth_config.o $BUILD/synth_voice.o \
-    $BUILD/synth_vector.o $BUILD/synth_render.o $BUILD/wv_bank.o $BUILD/wv_dsp.o $BUILD/fx_audition.o \
+    $BUILD/synth_vector.o $BUILD/synth_render.o $BUILD/wv_bank.o $BUILD/wv_dsp.o $BUILD/chip_dsp.o $BUILD/fx_audition.o \
     $BUILD/smf.o $BUILD/smf_format.o $BUILD/smf_seq.o $BUILD/smf_edit.o $BUILD/smf_util.o $BUILD/smf_gen.o $BUILD/preset_file.o $BUILD/wav_kit.o $BUILD/file_browse.o $BUILD/skipback.o $BUILD/bounce.o $BUILD/bounce_logic.o $BUILD/bounce_stream.o $BUILD/slice.o $BUILD/slice_ui.o"
 for mod in oscillator filter envelope dynamics buffer; do
   # shellcheck disable=SC2086

@@ -44,7 +44,6 @@ static unsigned s16(float f)
 static void fail(Bs *b, unsigned why)
 {
     b->state = why; /* first: stops the producer */
-    (void)b->io->close(b->io->ctx);
     b->io->remove(b->io->ctx);
 }
 
@@ -156,12 +155,12 @@ unsigned bs_step(Bs *b, unsigned *buf, unsigned chunk, unsigned max_chunks)
     if (b->overrun) {
         fail(b, BS_OVERRUN);
     } else if (b->rd == b->total) {
-        if (b->io->close(b->io->ctx)) {
-            b->io->remove(b->io->ctx);
-            b->state = BS_CLOSE_ERR;
-        } else if (b->any == 0u) {
+        if (b->any == 0u) {
             b->io->remove(b->io->ctx);
             b->state = BS_SILENT;
+        } else if (b->io->close(b->io->ctx)) {
+            b->io->remove(b->io->ctx);
+            b->state = BS_CLOSE_ERR;
         } else {
             b->state = BS_DONE;
         }

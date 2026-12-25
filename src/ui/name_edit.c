@@ -331,7 +331,7 @@ static void name_finish(u32 bit)
                     pf_corner_name[ms_vec_edit & 3u][i] = ne_buf[i];
                 }
             }
-            state = S_SYNTH;
+            state = S_CORNER; /* RENAME is on the corner tools screen */
         }
     } else if (name_owner == 5u) {
         if (bit == KEY_OK || bit == KEY_CANCEL) {

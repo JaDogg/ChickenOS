@@ -8,8 +8,8 @@
  *   ENGINE  SmplTrek/Preset/ENG_NN.PRS  the edit-buffer voice (params 0..63),
  *           no vector params, plus an 8-char name.
  *   VECTOR  SmplTrek/Preset/VEC_NN.PRS  a preset name, 4 corner voices + vector
- *           settings (params 65..78: corner slot map, X/Y, mode, render, X/Y LFOs) and
- *           the 4 corner names as shown (custom name, else the slot label).
+ *           settings (params 65..78: corner preset picks, X/Y, mode, render, X/Y LFOs) and
+ *           the 4 corner names as shown (custom name, else the preset label).
  * Param order is MS_PARAM order; counts are stored so the config can grow.
  * ENGINE: "CHKE" ver cnt name[8] params[cnt]
  * VECTOR: "CHKV" ver cnt edit vcnt preset[8] names[4][8] vparams[vcnt] corners[4][cnt] */
@@ -17,6 +17,7 @@
 #define PF_VERSION 1u
 #define PF_VEC_VERSION 2u
 #define PF_NAME 8u
+#define PF_PICKS 26u /* corner knob: 10 built-in voices, then the 16 card ENGINE slots */
 #define PF_ENG_PARAMS 70u                          /* params 0..69 = voice (incl. OCT, OSC2 engine) */
 #define PF_VEC_PARAMS (MS_PARAM_COUNT - PF_ENG_PARAMS)
 #define PF_ENG_HDR 6u
@@ -42,6 +43,8 @@ int pf_delete(u8 kind, u8 slot);
 int pf_rename(u8 kind, u8 slot, const u8 *name); /* rewrites the stored 8-char name */
 int pf_save_first_free(u8 kind);         /* needs a current pf_scan(kind) */
 void pf_load_factory(u8 which);          /* built-in voice into the edit corner */
+/* VECTOR corner knob: load the next preset up or down into corner j only */
+void pf_corner_pick(u8 j, int step);
 void pf_names_reset(void);
 void pf_set_status(const char *s);
 

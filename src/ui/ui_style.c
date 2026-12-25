@@ -81,6 +81,14 @@ void ui_hbar(int x, int y, int w, u8 v, int bipolar, int focus)
     }
 }
 
+void ui_knob_off(UiTextFn t, void *cv, int col, const char *label)
+{
+    int x = UI_COL_X(col);
+
+    ui_text_c(t, cv, label, x, 32, UI_LABEL_Y, G_FRAME);
+    ui_text_c(t, cv, "--", x, 32, UI_VALUE_Y, G_FRAME);
+}
+
 void ui_knob_col(UiTextFn t, void *cv, int col, const char *label, const char *val, u8 v127, int bipolar, int focus)
 {
     int x = UI_COL_X(col);

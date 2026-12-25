@@ -11,11 +11,11 @@
 #include "core/stock.h"
 #include "name_edit.h"
 
-extern u8 synth_is_stepped(int pi);
+extern u8 synth_stepped_for(int pi, u8 engine);
 extern u8 synth_pmax(int pi);
 
 /* ===== vector layer =====
- * Corners A-D = slots vec_a/b/c/d. X = vec_x, Y = vec_y,
+ * Corners A-D = slots 0-3, one each. X = vec_x, Y = vec_y,
  * MODE = vec_mode (0 MORPH one voice on a blended config, 1 XFADE up to four
  * corner voices). Motion: vec_xdepth/xrate, vec_ydepth/yrate. Quality (live + export): rnd_name
  * (0 HIFI 48k, 1 MID 24k, 2 LOFI 12k). The corner being edited reads
@@ -36,17 +36,11 @@ static u8 vec_xf;
 u8 ms_vec_edit;
 u8 ms_vec_x, ms_vec_y; /* effective X/Y after the LFOs (for the UI dot) */
 float vec_phx, vec_phy; /* LFO phases, turns */
-
-static u32 vec_slot(u32 j)
-{
-    u8 v = j == 0u ? ms_cfg.vec_a : j == 1u ? ms_cfg.vec_b
-         : j == 2u ? ms_cfg.vec_c : ms_cfg.vec_d;
-    return (u32)(v & 7u);
-}
+u32 ms_note_seq; /* bumped per note: RANDOM, noise and VA randoms differ every press */
 
 static const ms_config_t *vec_corner(u32 j)
 {
-    return j == (u32)ms_vec_edit ? &ms_cfg : &ms_slots[vec_slot(j)];
+    return j == (u32)ms_vec_edit ? &ms_cfg : &ms_slots[j];
 }
 
 static void vec_wxy(u32 x, u32 y)
@@ -70,7 +64,9 @@ float vec_wave(u8 wave, float p, u32 axis)
         return p < 0.5f ? 2.0f * p : 2.0f * p - 2.0f;
     }
     if (wave == 3u) {
-        u32 h = (cyc * 2u + axis + 1u) * 2654435761u;
+        u32 h = ((cyc + ms_note_seq * 40503u) * 2u + axis + 1u) * 2654435761u;
+        h ^= h >> 15;
+        h *= 2246822519u;
         return (float)(h >> 24) * (1.0f / 127.5f) - 1.0f;
     }
     return enaga_sin_turns(p);
@@ -109,8 +105,15 @@ static void vec_weights(void)
     vec_weights_s(0u);
 }
 
+/* OSC2 bytes that mean something else in each engine (LVL, DET and the octave do not). */
+static int vec_osc2_byte(u32 i)
+{
+    return i == PI_FM_RATIO || i == PI_FM_INDEX || i == PI_FM_FDBK || i == PI_FM_WAVE || i == PI_FM_MODLVL;
+}
+
 static void vec_blend(void)
 {
+    u8 eng;
     u32 i, j, best = 0;
     const u32 lim = (u32)offsetof(ms_config_t, vec_a);
     const ms_config_t *cc[4];
@@ -121,20 +124,25 @@ static void vec_blend(void)
             best = j;
         }
     }
+    eng = cc[best]->osc2_engine;
     for (i = 0; i < MS_PARAM_COUNT; i++) {
         u32 off = ms_param_offsets[i];
         u8 v;
         if (off >= lim) {
             continue;
         }
-        if (synth_is_stepped((int)i)) {
+        if (synth_stepped_for((int)i, eng)) {
             v = *((const u8 *)cc[best] + off);
         } else {
-            u32 acc = 0;
+            u32 acc = 0, den = 0;
             for (j = 0; j < 4u; j++) {
+                if (vec_osc2_byte(i) && cc[j]->osc2_engine != eng) {
+                    continue; /* an FM index is not a CHIP crush */
+                }
+                den += vec_w[j];
                 acc += vec_w[j] * (u32)*((const u8 *)cc[j] + off);
             }
-            v = (u8)((u32)((float)acc * (1.0f / 16129.0f) + 0.5f));
+            v = (u8)((u32)((float)acc * (den == 16129u ? 1.0f / 16129.0f : enaga_reciprocal((float)den)) + 0.5f));
         }
         *((u8 *)&vec_cfg + off) = v;
     }
@@ -169,6 +177,7 @@ void ms_vec_begin(u8 note, u8 vel, u8 q, u8 live)
     vec_up_prev[vec_set] = 0.0f;
     vec_phx = 0.0f;
     vec_phy = 0.0f;
+    ms_note_seq++;
     vec_weights();
     if (!vec_xf) {
         vec_blend();
@@ -273,7 +282,7 @@ void ms_vec_render(u32 n)
     }
 }
 
-/* Edit buffer <-> corner slot. The vector fields stay in ms_cfg. */
+/* Edit buffer <-> the edit corner's own slot. The vector fields stay in ms_cfg. */
 static void vec_keep_swap(const ms_config_t *src)
 {
     ms_config_t k;
@@ -292,12 +301,12 @@ static void vec_keep_swap(const ms_config_t *src)
 
 void ms_vec_commit(void)
 {
-    ms_config_copy(&ms_slots[vec_slot(ms_vec_edit)], &ms_cfg);
+    ms_config_copy(&ms_slots[ms_vec_edit & 3u], &ms_cfg);
 }
 
 void ms_vec_load_edit(void)
 {
-    vec_keep_swap(&ms_slots[vec_slot(ms_vec_edit)]);
+    vec_keep_swap(&ms_slots[ms_vec_edit & 3u]);
 }
 
 void ms_vec_set_edit(u8 j)
@@ -314,9 +323,10 @@ void ms_vec_init(void)
 }
 void kit_voices_begin(u32 p)
 {
-    u32 k;
+    u32 k, seq = ms_note_seq;
     for (k = kit_nv; k-- > 0u;) {
         vec_set = k;
+        ms_note_seq = seq; /* one pad: one RND motion for the whole chord */
         ms_vec_begin(k ? kit_up[(k - 1u) * 15u + p] : ms_render.kit_notes[p], 127,
                      ms_cfg.rnd_name, 0);
     }

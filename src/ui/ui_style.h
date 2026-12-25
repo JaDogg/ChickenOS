@@ -21,6 +21,7 @@ void ui_title(UiTextFn t, void *cv, const char *a, const char *b, int page, int 
 void ui_indicators(UiTextFn t, void *cv, int page, int npage, int tab, int ntab);
 void ui_pips(int cur, int n, int xr, int y);
 void ui_fnbar(UiTextFn t, void *cv, const char *left, const char *right);
+void ui_knob_off(UiTextFn t, void *cv, int col, const char *label); /* unused knob: dark label, no value */
 void ui_knob_col(UiTextFn t, void *cv, int col, const char *label, const char *val, u8 v127, int bipolar, int focus);
 void ui_hbar(int x, int y, int w, u8 v, int bipolar, int focus);
 

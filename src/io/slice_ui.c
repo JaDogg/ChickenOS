@@ -321,11 +321,7 @@ int sui_commit(void)
     if (failed) {
         return 0;
     }
-    for (i = 0; i < sl.n; i++) {
-        if (sl.cut[i + 1u] - sl.cut[i] > PAD_CAP) {
-            return 0;
-        }
-    }
+    /* slices over PAD_CAP are fine: the kit render fades them out at 2 s */
     hits_on = 0; /* OK during a scan keeps the cuts shown */
     ms_wav.slices = sl.n;
     for (i = 0; i <= SL_PADS; i++) {

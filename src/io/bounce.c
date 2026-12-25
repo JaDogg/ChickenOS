@@ -222,7 +222,7 @@ void bn_start(const unsigned char *name)
     bl_apply(&saved, &IO, bn_clip ? (int)bn_track() : -1);
     began = CLOCK_MS;
     bn_deadline = began + START_TIMEOUT_MS
-                 + (bn_frames() + stream.lead) * 1000u / SB_RATE + REC_SLACK_MS;
+                 + (bn_frames() + stream.lead) / (SB_RATE / 1000u) + REC_SLACK_MS; /* x 1000 first wraps past 89 s */
     bn_phase = BN_REC;
     SCENE_PLAY(0, 1);
 }

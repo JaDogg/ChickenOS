@@ -28,6 +28,8 @@ extern const pmeta_t PMETA[ST_NPARAM];
 u8 synth_pmax(int pi);
 u8 synth_pkind(int pi);
 u8 synth_is_stepped(int pi);
+u8 synth_stepped_for(int pi, u8 engine);
+u8 synth_pused(int pi); /* 0: the knob does nothing with the current engine/mode */
 const char *synth_plab(int pi);
 void synth_val_text(char *s, int pi, u8 v);
 #endif

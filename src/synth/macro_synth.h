@@ -30,6 +30,8 @@
 
 #include <enaga/dsp.h>
 
+#include "chip_dsp.h"
+
 #include "core/types.h"
 
 /* --- constants --- */
@@ -40,7 +42,7 @@
 #define MS_SECS_MAX 127u
 #define MS_SECS_DEFAULT 2u
 #define MS_MAGIC 0x4D43524Fu /* "MCRo" — macro render magic */
-#define MS_CONFIG_SLOTS 8u
+#define MS_CONFIG_SLOTS 4u /* one per VECTOR corner */
 #define MS_PAD_COUNT 15u
 
 /* C major, octaves 4+5, pads 0-14: C4..C6 (2 octaves + 1 note). */
@@ -55,7 +57,7 @@ enum {
     MS_COMBINE_RING,     /* va * fm, then + nz */
     MS_COMBINE_AMIX,     /* va amplitude-modulated by |fm| */
     MS_COMBINE_XOR,      /* sign-XOR of va and fm */
-    MS_COMBINE_SYNC,     /* hard sync: VA restarts on the FM carrier wrap */
+    MS_COMBINE_SYNC,     /* hard sync: VA restarts on the FM modulator wrap */
     MS_COMBINE_GATE,     /* va muted while |fm| exceeds the threshold */
     MS_COMBINE_FLIP,     /* va inverted while |fm| exceeds the threshold */
     MS_COMBINE_WARP,     /* fm scales the VA phase increment */
@@ -86,7 +88,7 @@ enum { MS_LFO_SINE = 0, MS_LFO_TRI, MS_LFO_SAW, MS_LFO_SQR, MS_LFO_NOISE };
 enum { MS_LFO_DEST_PITCH = 0, MS_LFO_DEST_AMP, MS_LFO_DEST_CUTOFF, MS_LFO_DEST_MORPH };
 
 /* --- OSC2 engine: the FM page bytes read as FM, or as WV (wavetable) --- */
-enum { MS_OSC2_FM = 0, MS_OSC2_WV = 1 };
+enum { MS_OSC2_FM = 0, MS_OSC2_WV = 1, MS_OSC2_CHIP = 2 };
 
 /* --- the config: one flat 0-127 space, grouped by page --- */
 typedef struct {
@@ -97,7 +99,7 @@ typedef struct {
     u8 va_level;   /* 0-127 */
     /* VA page 2 */
     u8 va_pulsew;  /* 0-127: pulse width 5-95% */
-    u8 va_sync;    /* 0-127: blend to hard sync with the FM carrier */
+    u8 va_sync;    /* 0-127: blend to hard sync with the FM modulator */
     u8 va_sub;     /* 0-127: sub sine level, one octave down */
     u8 va_drop;    /* 0-127: pitch drop at note start, 0 = off */
     /* FM page 1 */
@@ -151,12 +153,12 @@ typedef struct {
     u8 mlfo_wave, mlfo_rate, mlfo_depth, mlfo_dest; /* MLFO: WV morph / FM index */
     /* OSC page 3 */
     u8 oct;        /* 0-6: octave shift -3..+3, 3 = none (applied to the played note) */
-    u8 osc2_engine; /* 0 FM, 1 WV: how the fm_* bytes below are read */
+    u8 osc2_engine; /* 0 FM, 1 WV, 2 CHIP: how the fm_* bytes below are read */
     /* VECTOR page */
-    u8 vec_a;      /* RAM slot (0-7) of corner A */
-    u8 vec_b;      /* RAM slot of corner B */
-    u8 vec_c;      /* RAM slot of corner C */
-    u8 vec_d;      /* RAM slot of corner D */
+    u8 vec_a;      /* corner preset last picked for A: 0-9 built-in, 10-25 card */
+    u8 vec_b;      /* same for corner B */
+    u8 vec_c;      /* same for corner C */
+    u8 vec_d;      /* same for corner D */
     u8 vec_x;      /* 0-127: vector X position */
     u8 vec_y;      /* 0-127: vector Y position */
     u8 vec_mode;   /* 0 MORPH (blend one voice), 1 XFADE (up to four voices) */
@@ -182,6 +184,12 @@ typedef struct {
 #define wv_detune fm_detune /* B vs A, cents (64 = centre) */
 #define wv_oct_b  fm_oct    /* B octave vs A: same codes as FOCT */
 #define wv_level  fm_level
+/* CHIP engine (osc2_engine = 2) reads the same bytes again: */
+#define chip_wave  fm_ratio  /* 0-31: built-in chip wave for the WAVE mode (chip_wave_steps) */
+#define chip_lfsr  fm_wave   /* NOISE: >=64 short register; POKEY: poly counter 0-3 */
+#define chip_crush fm_index  /* 0-127: bit-crush */
+#define chip_mode  fm_modlvl /* PULSE, WAVE, NOISE, POKEY (above 3 = POKEY) */
+#define chip_duty_k fm_fdbk  /* PULSE duty (4 steps) */
 
 /* Number of blendable/mutable parameters: every u8 in the config above. */
 #define MS_PARAM_COUNT 86u
@@ -207,7 +215,9 @@ typedef struct {
     float va_saw_off[7]; /* per-saw fixed offset, semitones (+/-0.01), added to the stack spread */
     float va_wcur, va_wtgt; /* slow random pitch wander, semitones (+/-0.01, ~2 s glide) */
     uint32_t drift_rng; /* generator for the wander targets */
-    float fm_prev;      /* FM feedback memory */
+    float va_wob[7], va_wob_tgt[7]; /* each stacked oscillator's own wander, semitones */
+    float cut_var, env_var; /* this note's cutoff and envelope-rate factor (1 without VA) */
+    float fm_prev, fm_prev2; /* FM feedback memory: the last two outputs */
     float sync_carry;   /* enaga_oscillator_sync_add carry */
     u32 sub_phase;      /* sub sine phase (32-bit fraction of a turn) */
     /* filter */
@@ -219,6 +229,7 @@ typedef struct {
     float bq_cut, bq_q, bq_rate; /* what bq_c was designed for */
     u32 bq_type;
     enaga_one_pole nz_lp;
+    enaga_one_pole nz_lp2; /* DRK: the second pole */
     enaga_one_pole nz_tone_lp;
     enaga_oscillator sync_osc;
     /* envelopes */
@@ -232,8 +243,10 @@ typedef struct {
     float *wv_ca, *wv_cb; /* band-limited cycles of A and B: 512 floats each, in wv_pool */
     float *wv_cm;       /* SPEC: the spectrally morphed cycle, in wv_pool */
     u8 wv_mq;           /* MORF step (0..64) wv_cm holds, WV_MQ_NONE if stale */
+    chip_state_t chip; /* CHIP engine: LFSR / divider state */
     float wv_phb;       /* B phase, turns */
-    u16 wv_hl;          /* harmonic limit the cycles were built for */
+    u16 wv_hl;          /* harmonic limit the A cycle was built for */
+    u16 wv_hb;          /* harmonic limit the B cycle was built for */
     u8 wv_ia, wv_ib;    /* wave indexes the cycles hold */
     u8 wv_built;        /* 0 until the first build */
     /* dynamics */
@@ -318,6 +331,7 @@ void ms_vec_init(void);
 /* --- API: config blend / mutate / slots --- */
 void ms_blend(ms_config_t *child, const ms_config_t *a, const ms_config_t *b,
               u8 blend, uint32_t *seed);
+extern u32 ms_note_seq;
 void ms_mutate(ms_config_t *c, u8 amount, uint32_t *seed);
 void ms_slot_save(u8 slot, const ms_config_t *c);
 void ms_slot_load(u8 slot, ms_config_t *c);

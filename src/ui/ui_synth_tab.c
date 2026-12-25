@@ -1,4 +1,5 @@
 /* Macro synth tab layout (STABS), param labels, and value formatting. */
+#include "preset_file.h"
 #include "ui_synth_tab.h"
 #include "macro_synth.h"
 #include "wv_bank.h"
@@ -70,7 +71,7 @@ const pmeta_t PMETA[ST_NPARAM] = {
     [PI_MIX_VA]={K_PCT,0},[PI_MIX_FM]={K_PCT,0},[PI_MIX_NZ]={K_PCT,0},[PI_MIX_COMBINE]={K_ENUM,5},
     [PI_MIX_CAMT]={K_PCT,0},[PI_MIX_DRIVE]={K_PCT,0},[PI_MIX_WIDTH]={K_PCT,0},[PI_MIX_MASTER]={K_PCT,0},
     [PI_FLT_TYPE]={K_ENUM,4},[PI_FLT_CUT]={K_HZ,0},[PI_FLT_RESO]={K_Q,0},[PI_FLT_KEYTRK]={K_PCT,0},
-    [PI_FLT_FEGD]={K_SIGNED,0},[PI_FLT_LFORATE]={K_LFORATE,0},[PI_FLT_LFOD]={K_PCT,0},[PI_FLT_C2D]={K_SIGNED,0},
+    [PI_FLT_FEGD]={K_SIGNED,0},[PI_FLT_LFORATE]={K_LFORATE,0},[PI_FLT_LFOD]={K_PCT,0},[PI_FLT_C2D]={K_PCT,0},
     [PI_AEG_A]={K_MS,124},[PI_AEG_D]={K_MS,248},[PI_AEG_S]={K_PCT,0},[PI_AEG_R]={K_MS,248},
     [PI_FEG_A]={K_MS,124},[PI_FEG_D]={K_MS,248},[PI_FEG_S]={K_PCT,0},[PI_FEG_R]={K_MS,248},
     [PI_MEG_A]={K_MS,124},[PI_MEG_D]={K_MS,248},[PI_MEG_S]={K_PCT,0},[PI_MEG_R]={K_MS,248},
@@ -107,30 +108,40 @@ static const char *const N_FOCT[] = {"0", "+1", "+2", "-1", "-2"};
 static const char *const N_VECW[] = {"SIN", "TRI", "SAW", "RND"};
 
 static const char *const N_WVMODE[] = {"XFAD", "SPEC", "PM", "FM", "RING", "SYNC", "FOLD", "XOR"};
-static const char *const N_ENG[] = {"FM", "WV"};
+static const char *const N_ENG[] = {"FM", "WV", "CHIP"};
+static const char *const N_CHMODE[] = {"PULS", "WAVE", "NOIS", "POKY"};
 static const char *N_WVW[WV_N_WAVES]; /* filled from the bank on first use */
+static const char *N_CHW[CHIP_N_WAVES]; /* same, from the chip wave set */
 
-static const struct { const char *const *n; u8 maxv; } ENUMS[17] = {
+static const struct { const char *const *n; u8 maxv; } ENUMS[19] = {
     {N_WAVE, 3}, {N_STACK, 3}, {N_RATIO, 2}, {N_NZT, 1}, {N_FILT, 8},
     {N_COMB, 8}, {N_LFOW, 4}, {N_FMW, 1}, {N_DEST, 3},
     {N_MODE, 1}, {N_QUAL, 2}, {N_OCT, 6}, {N_VECW, 3}, {N_FOCT, 4},
-    {N_WVW, WV_N_WAVES - 1}, {N_WVMODE, 7}, {N_ENG, 1},
+    {N_WVW, WV_N_WAVES - 1}, {N_WVMODE, 7}, {N_ENG, 2}, {N_CHMODE, 3},
+    {N_CHW, CHIP_N_WAVES - 1},
 };
 
 /* The OSC2 page bytes mean something else in WV mode: labels, kinds and ranges follow. */
 static u8 wv_on(void) { return ms_cfg.osc2_engine == MS_OSC2_WV; }
+static u8 chip_on(void) { return ms_cfg.osc2_engine == MS_OSC2_CHIP; }
 
-static pmeta_t pmeta_of(int pi)
+static pmeta_t pmeta_for(int pi, u8 engine)
 {
     pmeta_t m = PMETA[pi];
 
-    if (wv_on()) {
+    if (engine == MS_OSC2_WV) {
         if (pi == PI_FM_RATIO || pi == PI_FM_WAVE) { m.kind = K_ENUM; m.arg = 14; }
         else if (pi == PI_FM_MODLVL) { m.kind = K_ENUM; m.arg = 15; }
         else if (pi == PI_FM_INDEX) { m.kind = K_PCT; m.arg = 0; }
+    } else if (engine == MS_OSC2_CHIP) {
+        if (pi == PI_FM_RATIO) { m.kind = K_ENUM; m.arg = 18; }
+        else if (pi == PI_FM_MODLVL) { m.kind = K_ENUM; m.arg = 17; }
+        else if (pi == PI_FM_WAVE || pi == PI_FM_INDEX) { m.kind = K_PCT; m.arg = 0; }
     }
     return m;
 }
+
+static pmeta_t pmeta_of(int pi) { return pmeta_for(pi, ms_cfg.osc2_engine); }
 
 /* Knob label: WV renames the OSC2 knobs, and the MIX row follows the engine. */
 const char *synth_plab(int pi)
@@ -140,7 +151,13 @@ const char *synth_plab(int pi)
         [PI_FM_DETUNE]="DET",[PI_FM_MODLVL]="MODE",[PI_FM_4OP]="OCTB",[PI_MIX_FM]="WV",
     };
 
+    static const char chip[ST_NPARAM][5] = {
+        [PI_FM_RATIO]="WAVE",[PI_FM_INDEX]="CRSH",[PI_FM_FDBK]="DUTY",[PI_FM_WAVE]="LFSR",
+        [PI_FM_DETUNE]="DET",[PI_FM_MODLVL]="MODE",[PI_FM_4OP]="OCTB",[PI_MIX_FM]="CHIP",
+    };
+
     if (pi < 0 || pi >= (int)ST_NPARAM) return "";
+    if (chip_on() && chip[pi][0]) return chip[pi];
     if (wv_on() && wv[pi][0]) return wv[pi];
     return PLAB[pi];
 }
@@ -157,6 +174,9 @@ void synth_val_text(char *s, int pi, u8 v)
     for (w = 0; w < WV_N_WAVES; w++) {
         N_WVW[w] = wv_bank_name(w);
     }
+    for (w = 0; w < CHIP_N_WAVES; w++) {
+        N_CHW[w] = chip_wave_name(w);
+    }
     pm = pmeta_of(pi);
     kind = pm.kind;
     k.label = 0; k.idx = (u8)pi; k.kind = kind; k.maxv = 127; k.minv = 0;
@@ -168,10 +188,24 @@ void synth_val_text(char *s, int pi, u8 v)
         if (v > k.maxv) v = k.maxv;
     } else if (kind == K_MS) {
         k.ms_scale = pm.arg;
-    } else if (kind == K_SLOT) {
-        v &= 7u;
     }
     fmt_value(&k, v, s);
+}
+
+/* A knob the current wave, combine or CHIP mode does not read is unused. */
+u8 synth_pused(int pi)
+{
+    u8 mode;
+
+    if (pi == PI_VA_PULSEW) return ms_cfg.va_wave == 1u; /* only PULS has a width */
+    if (pi == PI_VA_SYNC) /* SYNC forces the sync on, WARP skips it */
+        return ms_cfg.mix_combine != MS_COMBINE_SYNC && ms_cfg.mix_combine != MS_COMBINE_WARP;
+    if (!chip_on()) return 1;
+    mode = (u8)chip_mode_of(ms_cfg.chip_mode);
+    if (pi == PI_FM_RATIO) return mode == CHIP_WAVE;
+    if (pi == PI_FM_FDBK) return mode == CHIP_PULSE;
+    if (pi == PI_FM_WAVE) return mode == CHIP_NOISE || mode == CHIP_POKEY;
+    return 1;
 }
 
 u8 synth_pmax(int pi)
@@ -182,20 +216,23 @@ u8 synth_pmax(int pi)
     k = pmeta_of(pi).kind;
 
     if (k == K_ENUM) return ENUMS[pmeta_of(pi).arg].maxv;
-    if (k == K_SLOT) return 7;
+    if (k == K_SLOT) return PF_PICKS - 1u;
     if (k == K_ONOFF) return 1;
     return 127;
 }
 
-u8 synth_is_stepped(int pi)
+/* Stepped under a given OSC2 engine: MORPH blends corners whose engine is not the edited one's. */
+u8 synth_stepped_for(int pi, u8 engine)
 {
     u8 k;
 
     if (pi < 0 || pi >= (int)ST_NPARAM) return 0;
-    k = pmeta_of(pi).kind;
+    k = pmeta_for(pi, engine).kind;
 
     return k == K_ENUM || k == K_ONOFF;
 }
+
+u8 synth_is_stepped(int pi) { return synth_stepped_for(pi, ms_cfg.osc2_engine); }
 
 /* Kind of a param under the live engine (MODE steps by one in WV, not by acceleration). */
 u8 synth_pkind(int pi)

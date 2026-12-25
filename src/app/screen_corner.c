@@ -6,7 +6,6 @@
 #include "macro_synth.h"
 #include "preset_file.h"
 #include "ui_gfx.h"
-#include "ui_synth.h"
 #include "ui_layout.h"
 #include "ui_list.h"
 #include "ui_style.h"
@@ -25,12 +24,11 @@ void ct_enter(void)
     state = S_CORNER;
 }
 
-static ms_config_t *ct_slot(u32 j)
+/* vec_a..vec_d: the factory sound corner j was loaded from (its label). */
+static u8 *ct_sound(u32 j)
 {
-    u8 v = j == 0u ? ms_cfg.vec_a : j == 1u ? ms_cfg.vec_b
-         : j == 2u ? ms_cfg.vec_c : ms_cfg.vec_d;
-
-    return &ms_slots[v & 7u];
+    return j == 0u ? &ms_cfg.vec_a : j == 1u ? &ms_cfg.vec_b
+         : j == 2u ? &ms_cfg.vec_c : &ms_cfg.vec_d;
 }
 
 static void ct_voice(const ms_config_t *src)
@@ -64,15 +62,11 @@ static void ct_run(void)
         ct_undo = 0;
         pf_set_status("UNDONE");
     } else if (ct_row == 2u) {
-        if (ct_slot(ct_dst) == ct_slot(j)) {
-            pf_set_status("SAME SLOT");
-            return;
-        }
-        ms_config_copy(ct_slot(ct_dst), &ms_cfg);
+        ms_config_copy(&ms_slots[ct_dst & 3u], &ms_cfg);
+        *ct_sound(ct_dst & 3u) = *ct_sound(j);
         for (i = 0; i < 9u; i++) {
             pf_corner_name[ct_dst][i] = pf_corner_name[j][i];
         }
-        ui_slot_rename_user((u8)(u32)(ct_slot(ct_dst) - ms_slots));
         pf_set_status("COPIED");
     } else {
         static const char nm[9] = "INIT____";

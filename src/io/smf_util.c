@@ -17,7 +17,7 @@ static FileBrowse su_fb SEC_SMF;
 static unsigned char filebuf[512] SEC_SMF;
 static char path_tmp[40] SEC_SMF;
 static char path_dst[40] SEC_SMF;
-static u8 mode SEC_SMF, picked SEC_SMF, asking SEC_SMF, ready SEC_SMF;
+static u8 mode SEC_SMF, picked SEC_SMF, asking SEC_SMF, ready SEC_SMF, edited SEC_SMF;
 
 u8 su_name[9] SEC_SMF;
 u8 su_ncur SEC_SMF;
@@ -41,6 +41,7 @@ u8 su_picked(void) { return picked; }
 void su_begin(u8 m)
 {
     mode = m;
+    edited = 0;
     picked = 0;
     ready = 0;
     asking = 0;
@@ -92,6 +93,7 @@ int su_pick(void)
         return 0;
     }
     rc = run_pick();
+    edited = 0;
     if (rc != SE_OK) {
         set_status(se_err_text(rc));
         if (!(mode == SU_APPEND && picked)) {
@@ -156,19 +158,45 @@ int su_shift(int semis, int ticks)
     return rc != SE_OK;
 }
 
-void su_flip(int which)
+/* FLIP and HUMANISE work on the file as picked. After a cancelled or saved name, OK again must not
+ * stack a second edit on the first (two flips undo each other). 0 = song is the picked file. */
+static int fresh_song(void)
 {
+    if (edited) {
+        int rc = run_pick();
+
+        if (rc != SE_OK) {
+            ready = 0;
+            set_status(se_err_text(rc));
+            return 1;
+        }
+        ready = 1;
+    }
+    edited = 1;
+    return 0;
+}
+
+int su_flip(int which)
+{
+    if (fresh_song()) {
+        return 1;
+    }
     if (which == SU_FL_LR || which == SU_FL_BOTH) {
         se_flip_h(&song);
     }
     if (which == SU_FL_UD || which == SU_FL_BOTH) {
         se_flip_v(&song);
     }
+    return 0;
 }
 
-void su_humanise(unsigned vel, unsigned time, unsigned gate, unsigned seed)
+int su_humanise(unsigned vel, unsigned time, unsigned gate, unsigned seed)
 {
+    if (fresh_song()) {
+        return 1;
+    }
     se_humanise(&song, vel, time, gate, seed);
+    return 0;
 }
 
 void su_name_default(void)

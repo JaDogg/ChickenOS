@@ -249,9 +249,14 @@ static int io_close(void *ctx)
     return r != 0u;
 }
 
+/* Drop an unfinished file; it never gets its final name. */
 static void io_remove(void *ctx)
 {
     (void)ctx;
+    if (fil != 0) {
+        (void)FILE_CLOSE(fil);
+        fil = 0;
+    }
     (void)FILE_UNLINK(tmp_path);
 }
 

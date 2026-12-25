@@ -162,10 +162,10 @@ void ms_config_defaults(ms_config_t *c)
     c->flfo_dest = 2;
     c->mlfo_dest = MS_LFO_DEST_MORPH;
     c->osc2_engine = MS_OSC2_FM;
-    c->vec_a = 0;   /* vector corner A slot */
-    c->vec_b = 1;   /* corner B slot */
-    c->vec_c = 2;   /* corner C slot */
-    c->vec_d = 3;   /* corner D slot */
+    c->vec_a = 0;   /* corner A preset: SAW */
+    c->vec_b = 1;   /* B: BASS */
+    c->vec_c = 2;   /* C: BELL */
+    c->vec_d = 3;   /* D: PAD */
     c->vec_x = 0; /* vector X */
     c->vec_y = 0;
     c->vec_mode = 0;

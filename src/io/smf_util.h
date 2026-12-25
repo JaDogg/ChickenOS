@@ -24,8 +24,9 @@ int su_pick(void);
 int su_shift(int semis, int ticks);              /* 0 ok, else su_status set (range) */
 /* FLIP choices: reverse time, reverse pitch order, or time then pitch. */
 enum { SU_FL_LR, SU_FL_UD, SU_FL_BOTH, SU_FL_N };
-void su_flip(int which);
-void su_humanise(unsigned vel, unsigned time, unsigned gate, unsigned seed);
+/* Both start from the file as picked, however often they are applied. 0 ok, else su_status set. */
+int su_flip(int which);
+int su_humanise(unsigned vel, unsigned time, unsigned gate, unsigned seed);
 void su_name_default(void);
 /* 0 = wrote, 1 = overwrite ask, 2 = error. */
 int su_commit(void);

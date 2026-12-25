@@ -74,21 +74,17 @@ void pf_path(u8 kind, u8 slot, char *out)
     str_path_build(out, "SmplTrek/Preset/", mid, ".PRS");
 }
 
-/* corner j's voice, same mapping as macro_synth.c vec_slot()/vec_corner() */
+/* corner j's voice: the edit buffer, else its own slot */
 static const ms_config_t *corner_cfg(u32 j)
 {
-    u8 v = j == 0u ? ms_cfg.vec_a : j == 1u ? ms_cfg.vec_b
-         : j == 2u ? ms_cfg.vec_c : ms_cfg.vec_d;
-
-    return j == (u32)(ms_vec_edit & 3u) ? &ms_cfg : &ms_slots[v & 7u];
+    return j == (u32)(ms_vec_edit & 3u) ? &ms_cfg : &ms_slots[j];
 }
 
-static ms_config_t *corner_slot_cfg(u32 j)
+/* the preset last picked for corner j */
+static u8 *corner_pick(u32 j)
 {
-    u8 v = j == 0u ? ms_cfg.vec_a : j == 1u ? ms_cfg.vec_b
-         : j == 2u ? ms_cfg.vec_c : ms_cfg.vec_d;
-
-    return &ms_slots[v & 7u];
+    return j == 0u ? &ms_cfg.vec_a : j == 1u ? &ms_cfg.vec_b
+         : j == 2u ? &ms_cfg.vec_c : &ms_cfg.vec_d;
 }
 
 static void put_name(u8 *out, const u8 *name)
@@ -138,7 +134,7 @@ u32 pf_encode_engine(const ms_config_t *c, const u8 *name, u8 *out)
 int pf_decode_engine(const u8 *buf, u32 n, ms_config_t *c, u8 *name9)
 {
     u32 i, cnt;
-    ms_config_t t;
+    ms_config_t t, d;
 
     if (n < PF_ENG_HDR + PF_NAME || buf[0] != 'C' || buf[1] != 'H' || buf[2] != 'K' ||
         buf[3] != 'E' || buf[4] != PF_VERSION) {
@@ -148,7 +144,11 @@ int pf_decode_engine(const u8 *buf, u32 n, ms_config_t *c, u8 *name9)
     if (cnt > PF_ENG_PARAMS || n < PF_ENG_HDR + PF_NAME + cnt) {
         return PF_ERR_FORMAT;
     }
-    ms_config_copy(&t, c);   /* vector params + any param beyond cnt stay as they are */
+    ms_config_copy(&t, c);   /* vector params stay as they are */
+    ms_config_defaults(&d);  /* every voice param starts from its default: nothing of the old corner is kept */
+    for (i = 0; i < PF_ENG_PARAMS; i++) {
+        MS_PARAM(&t, i) = MS_PARAM(&d, i);
+    }
     for (i = 0; i < cnt; i++) {
         MS_PARAM(&t, i) = clamp_param(i, buf[PF_ENG_HDR + PF_NAME + i]);
     }
@@ -167,7 +167,7 @@ static void shown_name(u32 j, u8 *out8)
     for (i = 0; i < 7u && s[i] == def[i]; i++) {
     }
     if (s[0] == 0 || i == 7u) {
-        s = ui_slot_name((u8)((u32)(corner_slot_cfg(j) - ms_slots)));
+        s = ui_preset_name(*corner_pick(j));
     }
     for (i = 0; i < PF_NAME; i++) {
         out8[i] = *s ? clean((u8)*s++) : (u8)'_';
@@ -254,7 +254,7 @@ int pf_decode_vector(const u8 *buf, u32 n)
             pf_corner_name[j][i] = names[j][i];
         }
         if (j != edit) {
-            ms_config_copy(corner_slot_cfg(j), &t[j]);
+            ms_config_copy(&ms_slots[j], &t[j]);
         }
     }
     for (i = 0; i < PF_ENG_PARAMS; i++) {
@@ -262,7 +262,6 @@ int pf_decode_vector(const u8 *buf, u32 n)
     }
     ms_vec_commit();   /* edit buffer wins if two corners share a slot */
     for (j = 0; j < 4u; j++) {
-        ui_slot_rename_user((u8)((u32)(corner_slot_cfg(j) - ms_slots)));
     }
     names_ready = 1;
     return PF_OK;
@@ -418,7 +417,6 @@ int pf_load(u8 kind, u8 slot)
                 pf_corner_name[ms_vec_edit & 3u][i] = nm[i];
             }
             ms_vec_commit();
-            ui_slot_rename_user((u8)((u32)(corner_slot_cfg(ms_vec_edit & 3u) - ms_slots)));
         }
     }
     pf_set_status(rc == PF_OK ? "LOADED" : "BAD FILE");
@@ -520,4 +518,28 @@ void pf_load_factory(u8 which)
     pf_corner_name[j][PF_NAME] = 0;
     ms_vec_commit();
     pf_set_status("LOADED");
+}
+
+void pf_corner_pick(u8 j, int step)
+{
+    u8 *pick = corner_pick(j & 3u);
+    u8 prev = ms_vec_edit;
+    int n = (int)*pick;
+
+    ms_vec_set_edit(j); /* both loaders work on the edit corner */
+    for (;;) {
+        n += step;
+        if (n < 0 || n >= (int)PF_PICKS) {
+            pf_set_status("");
+            break;
+        }
+        if (n < (int)UI_PRESET_COUNT) {
+            pf_load_factory((u8)n);
+        } else if (pf_load(PF_ENGINE, (u8)(n - (int)UI_PRESET_COUNT)) != PF_OK) {
+            continue; /* empty or unreadable card slot: skip it */
+        }
+        *pick = (u8)n;
+        break;
+    }
+    ms_vec_set_edit(prev);
 }

@@ -118,6 +118,7 @@ static void render_fail(u32 err)
         ms_render.fil = 0;
     }
     kit_drop_tmp();
+    release_frame = 0xFFFFFFFFu; /* else the next pad notes can release themselves */
     ms_render.kit = 0;
     ms_render.state = MS_R_ERROR;
     set_text_status("RENDER ERR");
@@ -212,6 +213,7 @@ static u32 open_render_file(void)
     u32 r;
     float rel_ms;
     u32 rel_frames;
+    ms_ring.active = 0; /* a ringing pad note shares the voices */
     ms_vec_begin(ms_cfg.rnd_pitch, 127, ms_cfg.rnd_name, 0);
     rel_ms = knob_ms(ms_cfg.aeg_r, 4000.0f);
     rel_frames = (u32)(rel_ms * 48.0f);
@@ -544,7 +546,7 @@ static u32 kit_wav_validate(void)
     if (!ms_wav.slices) {
         return 0u;
     }
-    if (ms_wav.slices > 15u || ms_wav.cut[0] != 0u) {
+    if (ms_wav.slices > 15u) {
         return 0xFFF3u;
     }
     for (i = 0; i < ms_wav.slices; i++) {
@@ -554,7 +556,7 @@ static u32 kit_wav_validate(void)
             return 0xFFF4u;
         }
         n = ms_wav.cut[i + 1u] - ms_wav.cut[i];
-        if (n < WAV_FADE || n < WAV_SLICE_IN) {
+        if (n < WAV_SLICE_IN) { /* the slicer goes down to SL_MIN_LEN (64) */
             return 0xFFF5u;
         }
     }
@@ -567,6 +569,7 @@ static u32 kit_wav_validate(void)
 static u32 kit_open(void)
 {
     u32 r;
+    ms_ring.active = 0; /* a ringing pad note shares the voices */
     if (ms_wav.on) { /* open the source before touching the old kit */
         r = kit_wav_validate();
         if (r != 0u) {

@@ -95,8 +95,9 @@ static void edit_key(u32 bit)
         } else if (bit == KEY_DOWN || bit == KEY_RIGHT) {
             fl_pick = (u8)((fl_pick + 1u) % SU_FL_N);
         } else if (bit == KEY_OK) {
-            su_flip(fl_pick);
-            start_name();
+            if (su_flip(fl_pick) == 0) {
+                start_name();
+            }
         }
     } else {
         if (bit == KEY_UP) {
@@ -108,8 +109,9 @@ static void edit_key(u32 bit)
         } else if (bit == KEY_RIGHT) {
             hm_change(1);
         } else if (bit == KEY_OK) {
-            su_humanise(hm_vel, hm_time, hm_gate, hm_seed);
-            start_name();
+            if (su_humanise(hm_vel, hm_time, hm_gate, hm_seed) == 0) {
+                start_name();
+            }
         }
     }
 }

@@ -13,8 +13,8 @@ enum { BS_IDLE = 0, BS_RUN, BS_DONE, BS_SILENT, BS_OVERRUN,
 typedef struct {
     int (*open)(void *ctx);                                /* 0 = ok */
     int (*write)(void *ctx, const void *p, unsigned bytes); /* 0 = ok */
-    int (*close)(void *ctx);                               /* 0 = ok */
-    void (*remove)(void *ctx);
+    int (*close)(void *ctx);   /* finish the file and give it its name, 0 = ok */
+    void (*remove)(void *ctx); /* drop an unfinished file: close it if open, delete it */
     void *ctx;
 } BsIo;
 
@@ -47,7 +47,7 @@ void bs_push(Bs *b, const float *l, const float *r, unsigned n);
  * shorter), each copied into `buf` first so its ring space is free while the
  * card is busy. Returns the state; any state but BS_RUN is final. */
 unsigned bs_step(Bs *b, unsigned *buf, unsigned chunk, unsigned max_chunks);
-void bs_abort(Bs *b); /* running: close and remove the file */
+void bs_abort(Bs *b); /* running: drop the file */
 int bs_full(const Bs *b); /* every frame has been captured */
 unsigned bs_percent(const Bs *b); /* written so far */
 void bs_header(unsigned char *h, unsigned frames);

@@ -200,6 +200,9 @@ void ask_key(u32 bit)
         u8 kit = ms_render.kit;
 
         ms_overwrite_cancel();
+        if (!kit) { /* the editor was not open before: CANCEL must restore this name */
+            name_edit_bind(ms_render.name_base, &ms_render.name_cursor, 1);
+        }
         state = kit ? S_KITCFG : S_NAME;
     }
 }

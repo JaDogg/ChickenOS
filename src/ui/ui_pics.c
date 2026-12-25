@@ -62,10 +62,25 @@ static void plot_wave(u8 wave, u8 pw, u8 g, u32 fm)
     }
 }
 
-/* WV: one cycle of a bank wave (int16 / 1024 = +-32 px at full scale). */
-static void plot_bank(u8 idx, u8 g)
+/* One chip cycle of 32 four-bit steps (step * 3.2 = about +-25 px at full scale). */
+static void plot_steps(const int8_t *w, u8 g)
 {
-    const int16_t *w = wv_bank_wave(idx);
+    int x;
+    int px = 2;
+    int py = UI_PIC_MID;
+
+    for (x = 0; x <= 120; x += 2) {
+        int y = pic_y(UI_PIC_MID - (int)w[(((u32)x * 512u / 121u) & 511u) >> 4] * 4096 / 1280);
+
+        gfx_line(px, py, x + 2, y, g);
+        px = x + 2;
+        py = y;
+    }
+}
+
+/* One 512-sample cycle (int16 / 1280 = about +-25 px at full scale). */
+static void plot_wave_data(const int16_t *w, u8 g)
+{
     int x;
     int px = 2;
     int py = UI_PIC_MID;
@@ -77,6 +92,12 @@ static void plot_bank(u8 idx, u8 g)
         px = x + 2;
         py = y;
     }
+}
+
+/* WV: one cycle of a bank wave. */
+static void plot_bank(u8 idx, u8 g)
+{
+    plot_wave_data(wv_bank_wave(idx), g);
 }
 
 /* One tall bar sitting above knob column col, so it lines up with its knob. */
@@ -123,6 +144,18 @@ void ui_draw_picture(u8 pic, UiTextFn text, void *canvas)
         if (ms_cfg.osc2_engine == MS_OSC2_WV) {
             plot_bank(ms_cfg.wv_wave_a, 15);
             plot_bank(ms_cfg.wv_wave_b, 6);
+            break;
+        }
+        if (ms_cfg.osc2_engine == MS_OSC2_CHIP) {
+            u32 cm = (u32)chip_mode_of(ms_cfg.chip_mode);
+
+            if (cm == CHIP_WAVE) {
+                plot_steps(chip_wave_steps(ms_cfg.chip_wave), 15);
+            } else if (cm == CHIP_NOISE || cm == CHIP_POKEY) {
+                gfx_hline(2, 125, UI_PIC_MID, 3); /* no cycle to draw: empty midline */
+            } else {
+                plot_wave(cm == CHIP_PULSE ? MS_WAVE_PULSE : MS_WAVE_TRI, (u8)(chip_duty((float)ms_cfg.chip_duty_k * (1.0f / 127.0f)) * 127.0f), 15, 0);
+            }
             break;
         }
         plot_wave(MS_WAVE_SINE, 64, 15, (u32)ms_cfg.fm_ratio + 1u);
