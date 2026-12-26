@@ -14,6 +14,23 @@ enum {
 };
 enum { ROW_SYNTH = 0, ROW_SMF, ROW_UTIL, ROW_GEN, ROW_KIT, ROW_SKIP, ROW_BOUNCE, ROW_INFO, ROW_LAST, MENU_N };
 
+/* name_owner: which screen the name editor is naming for */
+enum {
+    NAME_OWNER_SYNTH = 0,     /* synth render .wav */
+    NAME_OWNER_SMF,           /* SMF export .mid */
+    NAME_OWNER_KIT,           /* kit .stk */
+    NAME_OWNER_CORNER,        /* vector corner */
+    NAME_OWNER_ENGINE_PRESET,
+    NAME_OWNER_SKIPBACK,
+    NAME_OWNER_BOUNCE,
+    NAME_OWNER_VECTOR_PRESET,
+    NAME_OWNER_SMF_PART       /* SMF UTIL / SMF GEN .mid */
+};
+/* rows of the STK KIT setup screen; SAMPLE only exists with a WAV source */
+enum {
+    KIT_ROW_SCALE = 0, KIT_ROW_ROOT, KIT_ROW_OCTAVE, KIT_ROW_FILE, KIT_ROW_BUILD,
+    KIT_ROW_SOURCE, KIT_ROW_PADS, KIT_ROW_CHOKE, KIT_ROW_SAMPLE
+};
 enum { CONFIRM_NONE = 0, CONFIRM_SAVE, CONFIRM_DELETE };
 #define EP_ROWS (UI_PRESET_COUNT + PF_SLOTS)
 

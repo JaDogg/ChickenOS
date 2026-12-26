@@ -47,7 +47,7 @@ void clear_oled(void)
     u32 *p = (u32 *)GFX_FB_ADDR;
     u32 i;
 
-    for (i = 0; i < 2048u; i++) {
+    for (i = 0; i < GFX_FB_BYTES / sizeof *p; i++) {
         p[i] = 0;
     }
 }
@@ -57,7 +57,7 @@ void do_action(u8 act)
     if (act == ACT_NONE || ms_render.state == MS_R_RENDERING) {
         return;
     } else if (act == ACT_RENDER) {
-        name_owner = 0;
+        name_owner = NAME_OWNER_SYNTH;
         ms_render_begin(&ms_cfg);
         if (ms_render.state == MS_R_OVERWRITE_ASK) {
             state = S_ASK;

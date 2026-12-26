@@ -21,12 +21,12 @@
 static const char *const GK_MAIN[GK_ROWS] = {"1234567890&'", "QWERTYUIOP()", "ASDFGHJKL+-=", "ZXCVBNM,._!#"};
 static const char *const GK_ALT[GK_ROWS] = {"1234567890\"@", "qwertyuiop[]", "asdfghjkl;{}", "zxcvbnm$%`^ "};
 static const u8 GK_LEN[GK_ROWS] = {12, 12, 12, 12};
-static const u8 SP_START[4] = {0, 2, 5, 9};
-enum { SP_SHF = 0, SP_DEL, SP_SPACE, SP_OK };
+enum { SP_SHF = 0, SP_DEL, SP_SPACE, SP_OK, SP_COUNT };
+static const u8 SP_START[SP_COUNT] = {0, 2, 5, 9};
 static u8 gk_row, gk_col, name_shift, name_fs;
 static u8 *ne_buf;
 static u8 *ne_cur;
-static u8 ne_orig[9], ne_orig_cur; /* entry snapshot: CANCEL restores it */
+static u8 ne_orig[NE_NAME_LEN + 1u], ne_orig_cur; /* entry snapshot: CANCEL restores it */
 
 u8 ne_up_ch(u8 c)
 {
@@ -37,15 +37,15 @@ void ne_set_cstr(const char *s, u8 *buf, u8 *cur)
 {
     u32 i = 0;
 
-    while (i < 8u && s[i] != 0) {
+    while (i < NE_NAME_LEN && s[i] != 0) {
         buf[i] = (u8)s[i];
         i++;
     }
-    while (i < 8u) {
+    while (i < NE_NAME_LEN) {
         buf[i] = (u8)'_';
         i++;
     }
-    buf[8] = 0;
+    buf[NE_NAME_LEN] = 0;
     *cur = 0;
 }
 
@@ -54,11 +54,11 @@ void ne_load_pad(u8 *buf, u8 *cur, const u8 *src)
     u32 i;
     int end = 0;
 
-    for (i = 0; i < 8u; i++) {
+    for (i = 0; i < NE_NAME_LEN; i++) {
         end |= !src[i];
         buf[i] = end ? (u8)'_' : src[i];
     }
-    buf[8] = 0;
+    buf[NE_NAME_LEN] = 0;
     *cur = 0;
 }
 
@@ -72,10 +72,10 @@ static void snap_orig(void)
 {
     u32 i;
 
-    for (i = 0; i < 8u; i++) {
+    for (i = 0; i < NE_NAME_LEN; i++) {
         ne_orig[i] = ne_buf[i];
     }
-    ne_orig_cur = (u8)(*ne_cur > 7u ? 0u : *ne_cur);
+    ne_orig_cur = (u8)(*ne_cur > NE_NAME_LEN - 1u ? 0u : *ne_cur);
 }
 
 void name_edit_bind(u8 *buf, u8 *cur, u8 is_filename)
@@ -83,7 +83,7 @@ void name_edit_bind(u8 *buf, u8 *cur, u8 is_filename)
     bind(buf, cur);
     name_fs = is_filename;
     gk_row = gk_col = name_shift = 0;
-    if (*ne_cur > 7u) {
+    if (*ne_cur > NE_NAME_LEN - 1u) {
         *ne_cur = 0;
     }
     snap_orig();
@@ -104,11 +104,11 @@ static int ch_ok(u8 c)
 
 static void ensure_bound(void)
 {
-    if (name_owner == 1u) {
+    if (name_owner == NAME_OWNER_SMF) {
         bind(smf_name_base, &smf_name_cursor);
-    } else if (name_owner == 8u) {
+    } else if (name_owner == NAME_OWNER_SMF_PART) {
         bind(su_name, &su_ncur);
-    } else if (name_owner == 2u || name_owner == 0u) {
+    } else if (name_owner == NAME_OWNER_KIT || name_owner == NAME_OWNER_SYNTH) {
         bind(ms_render.name_base, &ms_render.name_cursor);
     } else if (ne_buf != pr_name) {
         bind(pr_name, &pr_ncur);
@@ -117,7 +117,7 @@ static void ensure_bound(void)
 
 static void name_move(int d)
 {
-    if (d > 0 && *ne_cur < 7u) {
+    if (d > 0 && *ne_cur < NE_NAME_LEN - 1u) {
         (*ne_cur)++;
     } else if (d < 0 && *ne_cur > 0u) {
         (*ne_cur)--;
@@ -162,7 +162,7 @@ static int name_empty(void)
 {
     u32 i;
 
-    for (i = 0; i < 8u; i++) {
+    for (i = 0; i < NE_NAME_LEN; i++) {
         if (ne_buf[i] != '_') {
             return 0;
         }
@@ -177,17 +177,17 @@ static void name_backspace(void)
     if (ne_buf[*ne_cur] == '_' && *ne_cur > 0u) {
         (*ne_cur)--;
     }
-    for (i = *ne_cur; i < 7u; i++) {
+    for (i = *ne_cur; i < NE_NAME_LEN - 1u; i++) {
         ne_buf[i] = ne_buf[i + 1u];
     }
-    ne_buf[7] = '_';
+    ne_buf[NE_NAME_LEN - 1u] = '_';
 }
 
 static void name_clr(void)
 {
     u32 i;
 
-    for (i = 0; i < 8u; i++) {
+    for (i = 0; i < NE_NAME_LEN; i++) {
         ne_buf[i] = '_';
     }
     *ne_cur = 0;
@@ -213,7 +213,7 @@ static void grid_move(u32 bit)
 
         gk_col = (u8)(bit == KEY_RIGHT ? (gk_col + 1u) % n : (gk_col + n - 1u) % n);
     } else {
-        u8 s = (u8)((sp_of(gk_col) + (bit == KEY_RIGHT ? 1u : 3u)) % 4u);
+        u8 s = (u8)((sp_of(gk_col) + (bit == KEY_RIGHT ? 1u : SP_COUNT - 1u)) % SP_COUNT);
 
         gk_col = SP_START[s];
     }
@@ -222,7 +222,7 @@ static void grid_move(u32 bit)
 static const char *owner_hint(void)
 {
     /* the physical OK types a character; the right AUX key (SELR) commits */
-    return name_owner >= 2u && name_owner != 5u && name_owner != 6u && name_owner != 8u ? "SELR:DONE" : "SELR:SAVE";
+    return name_owner >= NAME_OWNER_KIT && name_owner != NAME_OWNER_SKIPBACK && name_owner != NAME_OWNER_BOUNCE && name_owner != NAME_OWNER_SMF_PART ? "SELR:DONE" : "SELR:SAVE";
 }
 
 static void key_cell(void *canvas, int x, int y, int w, const char *s, int on, u8 fg, u8 frame)
@@ -242,7 +242,7 @@ void name_draw(void *canvas)
 
     ensure_bound();
     ui_chrome(canvas, launcher_text, "NAME", owner_hint());
-    for (i = 0; i < 8u; i++) {
+    for (i = 0; i < NE_NAME_LEN; i++) {
         int x = 8 + (int)i * 14;
         u8 ch = ne_buf[i];
 
@@ -256,9 +256,9 @@ void name_draw(void *canvas)
             ui_text(launcher_text, canvas, line, x + 3, 18, G_HI);
         }
     }
-    if (name_owner < 3u || name_owner == 5u || name_owner == 6u || name_owner == 8u) {
-        ui_text(launcher_text, canvas, name_owner == 1u || name_owner == 8u ? ".mid" : (name_owner == 2u ? ".stk" : ".wav"),
-                8 + 8 * 14 - 26, 32, G_DIM);
+    if (name_owner < NAME_OWNER_CORNER || name_owner == NAME_OWNER_SKIPBACK || name_owner == NAME_OWNER_BOUNCE || name_owner == NAME_OWNER_SMF_PART) {
+        ui_text(launcher_text, canvas, name_owner == NAME_OWNER_SMF || name_owner == NAME_OWNER_SMF_PART ? ".mid" : (name_owner == NAME_OWNER_KIT ? ".stk" : ".wav"),
+                8 + (int)NE_NAME_LEN * 14 - 26, 32, G_DIM);
     }
     for (r = 0; r < GK_ROWS; r++) {
         for (k = 0; k < GK_LEN[r]; k++) {
@@ -271,7 +271,7 @@ void name_draw(void *canvas)
                      ch_ok((u8)c) ? G_HI : G_GRID, G_GRID);
         }
     }
-    for (k = 0; k < 4u; k++) {
+    for (k = 0; k < SP_COUNT; k++) {
         static const char *const LAB[4] = {"SHF", "DEL", "SPACE", "OK"};
         static const u8 W[4] = {2, 3, 4, 3};
         int on = (gk_row == GK_ROWS && sp_of(gk_col) == k);
@@ -303,12 +303,12 @@ static void name_finish(u32 bit)
         return; /* never commit an all-blank name */
     }
     if (bit == KEY_CANCEL) {
-        for (i = 0; i < 8u; i++) {
+        for (i = 0; i < NE_NAME_LEN; i++) {
             ne_buf[i] = ne_orig[i];
         }
         *ne_cur = ne_orig_cur;
     }
-    if (name_owner == 8u) {
+    if (name_owner == NAME_OWNER_SMF_PART) {
         if (bit == KEY_OK) {
             state = su_commit() == 1 ? S_ASK : su_back;
         } else if (bit == KEY_CANCEL) {
@@ -316,41 +316,41 @@ static void name_finish(u32 bit)
         }
         return;
     }
-    if (name_owner == 1u) {
+    if (name_owner == NAME_OWNER_SMF) {
         if (bit == KEY_OK) {
             state = smf_commit() == 1 ? S_ASK : S_SMF;
         } else if (bit == KEY_CANCEL) {
             state = S_SMF;
         }
-    } else if (name_owner == 3u) {
+    } else if (name_owner == NAME_OWNER_CORNER) {
         if (bit == KEY_OK || bit == KEY_CANCEL) {
             if (bit == KEY_OK) {
                 u32 i;
 
-                for (i = 0; i < 9u; i++) {
-                    pf_corner_name[ms_vec_edit & 3u][i] = ne_buf[i];
+                for (i = 0; i < NE_NAME_LEN + 1u; i++) {
+                    pf_corner_name[ms_vec_edit & (PF_CORNERS - 1u)][i] = ne_buf[i];
                 }
             }
             state = S_CORNER; /* RENAME is on the corner tools screen */
         }
-    } else if (name_owner == 5u) {
+    } else if (name_owner == NAME_OWNER_SKIPBACK) {
         if (bit == KEY_OK || bit == KEY_CANCEL) {
             if (bit == KEY_OK) {
                 sb_save(ne_buf);
             }
             state = S_SKIP;
         }
-    } else if (name_owner == 6u) {
+    } else if (name_owner == NAME_OWNER_BOUNCE) {
         if (bit == KEY_OK || bit == KEY_CANCEL) {
             if (bit == KEY_OK) {
                 bn_start(ne_buf);
             }
             state = S_BOUNCE;
         }
-    } else if (name_owner == 4u || name_owner == 7u) {
+    } else if (name_owner == NAME_OWNER_ENGINE_PRESET || name_owner == NAME_OWNER_VECTOR_PRESET) {
         if (bit == KEY_OK || bit == KEY_CANCEL) {
-            unsigned bank = name_owner == 4u ? PF_ENGINE : PF_VECTOR;
-            u8 slot = (u8)(name_owner == 4u ? ep_row - UI_PRESET_COUNT : pr_row - 1u);
+            unsigned bank = name_owner == NAME_OWNER_ENGINE_PRESET ? PF_ENGINE : PF_VECTOR;
+            u8 slot = (u8)(name_owner == NAME_OWNER_ENGINE_PRESET ? ep_row - UI_PRESET_COUNT : pr_row - 1u);
 
             pf_status[0] = 0;
             if (bit == KEY_OK) {
@@ -359,7 +359,7 @@ static void name_finish(u32 bit)
             }
             state = S_SYNTH;
         }
-    } else if (name_owner == 2u) {
+    } else if (name_owner == NAME_OWNER_KIT) {
         if (bit == KEY_OK || bit == KEY_CANCEL) {
             kit_dirty |= bit == KEY_OK;
             state = S_KITCFG;
@@ -430,9 +430,9 @@ void edit_name(u8 owner, const u8 *src, u8 is_filename)
 {
     name_owner = owner;
     name_fs = is_filename;
-    if (owner == 1u) {
+    if (owner == NAME_OWNER_SMF) {
         bind(smf_name_base, &smf_name_cursor);
-    } else if (owner == 2u) {
+    } else if (owner == NAME_OWNER_KIT) {
         bind(ms_render.name_base, &ms_render.name_cursor);
     } else {
         bind(pr_name, &pr_ncur);

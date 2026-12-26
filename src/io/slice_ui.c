@@ -8,11 +8,12 @@
 #include "ui_synth.h"
 
 #include "core/stock.h"
+#include "core/obuf.h"
 #include "core/str.h"
 
 
-extern unsigned short obuf[4096];
-#define BUF_BYTES 8192u
+extern unsigned short obuf[OBUF_SAMPLES];
+#define BUF_BYTES OBUF_BYTES
 #define READS 4u          /* per service visit */
 #define COLS 124u
 #define WAVE_X 2

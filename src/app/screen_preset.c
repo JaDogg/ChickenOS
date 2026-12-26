@@ -139,7 +139,7 @@ void preset_key(u32 bit, u8 rst)
         if (!used) {
             pf_set_status("EMPTY");
         } else {
-            edit_name(7, (const u8 *)pf_slot_name[slot], 0);
+            edit_name(NAME_OWNER_VECTOR_PRESET, (const u8 *)pf_slot_name[slot], 0);
         }
     }
 }
@@ -242,7 +242,7 @@ void ep_key(u32 bit)
         } else if (!used) {
             pf_set_status("EMPTY");
         } else {
-            edit_name(4, (const u8 *)pf_slot_name[slot], 0);
+            edit_name(NAME_OWNER_ENGINE_PRESET, (const u8 *)pf_slot_name[slot], 0);
         }
     }
 }

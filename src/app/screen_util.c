@@ -46,7 +46,7 @@ static void num_text(char *dst, unsigned v)
 static void start_name(void)
 {
     su_back = S_UTIL;
-    name_owner = 8;
+    name_owner = NAME_OWNER_SMF_PART;
     su_name_default();
     name_edit_bind(su_name, &su_ncur, 1);
     state = S_NAME;

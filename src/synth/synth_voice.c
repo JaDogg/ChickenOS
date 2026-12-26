@@ -50,11 +50,11 @@ void ms_set_decim(u32 sh)
     ms_khz = khz[sh];
 }
 /* --- .bigdata (see the header comment) --- */
-float sub_va[1024] SEC_BIG = {0.0f};
-float sub_fm[1024] __attribute__((aligned(8))); /* .far */
-float sub_nz[1024] __attribute__((aligned(8))); /* .far: cleared every sub-block */
-float sub_work[1024] __attribute__((aligned(8))); /* .far */
-u16 obuf[4096] SEC_BIG = {0}; /* also skipback.c */
+float sub_va[MS_SUB_FRAMES] SEC_BIG = {0.0f};
+float sub_fm[MS_SUB_FRAMES] __attribute__((aligned(8))); /* .far */
+float sub_nz[MS_SUB_FRAMES] __attribute__((aligned(8))); /* .far: cleared every sub-block */
+float sub_work[MS_SUB_FRAMES] __attribute__((aligned(8))); /* .far */
+u16 obuf[OBUF_SAMPLES] SEC_BIG = {0}; /* also skipback.c */
 float aud_ring[MS_RING_FRAMES] SEC_SMF;
 const float lfo_beats[8] = {
     0.0625f, 0.125f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f
@@ -579,8 +579,8 @@ void ms_voice_render(ms_voice_t *v, const ms_config_t *c, float *out, u32 n)
         float pitch_factor = 1.0f;
         /* This chunk's place: short chunks must not overwrite earlier ones. */
         float *w = out == sub_work ? sub_work + done : sub_work;
-        if (m > 1024u) {
-            m = 1024u;
+        if (m > MS_SUB_FRAMES) {
+            m = MS_SUB_FRAMES;
         }
         if (v->drop > 0.0f && c->va_drop > 0u && m > 64u) {
             m = 64u; /* short blocks while the pitch is moving */
@@ -1011,15 +1011,15 @@ void ms_audition_step(void)
             ms_ring.active = 0;
             return;
         }
-        ms_vec_render(1024u);
+        ms_vec_render(MS_SUB_FRAMES);
         w = ms_ring.write % MS_RING_FRAMES;
-        for (i = 0; i < 1024u; i++) {
+        for (i = 0; i < MS_SUB_FRAMES; i++) {
             aud_ring[w] = sub_work[i];
             if (++w == MS_RING_FRAMES) {
                 w = 0;
             }
         }
-        ms_ring.write += 1024u;
+        ms_ring.write += MS_SUB_FRAMES;
         blocks++;
     }
     /* Audio hook too slow: drop the oldest rather than overrun. */

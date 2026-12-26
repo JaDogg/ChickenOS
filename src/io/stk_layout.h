@@ -1,13 +1,14 @@
-/* STK kit file layout (pure, host-testable). See m_theory/write_stk.py. */
+/* STK kit file layout (pure, host-testable). */
 #ifndef STK_LAYOUT_H
 #define STK_LAYOUT_H
 
 #include "core/types.h"
 #include "core/str.h"
+#include "core/stock.h"
 
 #define STK_SAMPLE_RATE 48000u
 #define STK_PRELUDE_BYTES 0x10A4u
-#define STK_PAD_COUNT 15u
+#define STK_PAD_COUNT SMPLTREK_PAD_COUNT
 
 static inline void stk_put_u32_le(u8 *dst, u32 v)
 {

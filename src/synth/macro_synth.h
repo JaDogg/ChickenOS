@@ -33,17 +33,21 @@
 #include "chip_dsp.h"
 
 #include "core/types.h"
+#include "core/stock.h"
 
 /* --- constants --- */
 #define MS_RATE 48000u
 #define MS_BLOCK_FRAMES 4096u
+/* The voice is synthesised in sub-blocks this long: the size of the sub_*
+ * scratch buffers, which caps their RAM use however long a block is. */
+#define MS_SUB_FRAMES 1024u
 #define MS_BLOCKS_PER_VISIT 2u /* 8192 frames per draw visit, as V1 */
 #define MS_SECS_MIN 1u
 #define MS_SECS_MAX 127u
 #define MS_SECS_DEFAULT 2u
 #define MS_MAGIC 0x4D43524Fu /* "MCRo" — macro render magic */
 #define MS_CONFIG_SLOTS 4u /* one per VECTOR corner */
-#define MS_PAD_COUNT 15u
+#define MS_PAD_COUNT SMPLTREK_PAD_COUNT
 
 /* C major, octaves 4+5, pads 0-14: C4..C6 (2 octaves + 1 note). */
 static const u8 MS_PAD_NOTES[MS_PAD_COUNT] = {

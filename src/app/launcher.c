@@ -26,8 +26,9 @@ static void light_pads(int on)
 {
     int i;
 
-    for (i = 0; i < 15; i++) {
-        PAD_RGB_SET(i, 0, 0, on ? 2 : 0);
+    for (i = 0; i < (int)SMPLTREK_PAD_COUNT; i++) {
+        PAD_RGB_SET(i, PAD_RGB_TURN_OFF, PAD_RGB_TURN_OFF,
+                    on ? PAD_RGB_TURN_ON : PAD_RGB_TURN_OFF);
     }
     pads_lit = (u8)on;
 }
@@ -43,7 +44,7 @@ static void fresh_entry_check(void)
 {
     u32 now = CLOCK_MS;
 
-    if (now - last_draw_tick > 600u && last_draw_tick != 0u && magic == 0x4D53524Fu) {
+    if (now - last_draw_tick > 600u && last_draw_tick != 0u && magic == CHICKEN_INIT_MAGIC) {
         if (ms_render.state == MS_R_RENDERING) {
             ms_render_abort();
         } else if (ms_render.state == MS_R_OVERWRITE_ASK) {
@@ -53,7 +54,7 @@ static void fresh_entry_check(void)
         bn_abort();
         sb_abort();
         func_held = 0;
-        name_owner = 0;
+        name_owner = NAME_OWNER_SYNTH;
         pr_confirm = CONFIRM_NONE;
         rst_state = 0;
         state = S_MENU;
@@ -68,7 +69,7 @@ static void ensure_init(void)
 {
     volatile u8 *z;
 
-    if (magic == 0x4D53524Fu) {
+    if (magic == CHICKEN_INIT_MAGIC) {
         return;
     }
     for (z = __far_start; z < __far_end; z++) {
@@ -83,7 +84,7 @@ static void ensure_init(void)
     smf_init();
     ms_set_file_exists_fn(smf_file_exists);
     ui_synth_init();
-    magic = 0x4D53524Fu;
+    magic = CHICKEN_INIT_MAGIC;
     CACHE_WBINV(PAYLOAD_BASE, PAYLOAD_CACHE_BYTES, CACHE_TYPE_ALL, 1);
 }
 
@@ -108,10 +109,10 @@ static void draw_menu(void *canvas)
     u32 i, k;
 
     ui_chrome(canvas, launcher_text, "Chicken OS", "OK:OPEN");
-    for (k = 0; k < (MENU_N < 7u ? MENU_N : 7u); k++) {
+    for (k = 0; k < (MENU_N < UI_MENU_ROWS ? MENU_N : UI_MENU_ROWS); k++) {
         int y = UI_MENU_FIRST_Y + (int)k * UI_LIST_ROW_STEP11;
 
-        i = k + (menu_row < 7u ? 0u : menu_row - 6u);
+        i = k + (menu_row < UI_MENU_ROWS ? 0u : menu_row - (UI_MENU_ROWS - 1u));
         if (i == menu_row) {
             ui_list_invert_band(y, UI_LIST_ROW_H11);
             ui_icon(MENU[i].icon, 6, y + 2, G_INV_FG);
@@ -126,7 +127,7 @@ static void draw_menu(void *canvas)
                     i == menu_row ? G_INV_FG : G_HI);
         }
     }
-    gfx_dots_h(2, 125, 93, G_GRID);
+    gfx_dots_h(2, 125, UI_MENU_DIVIDER_Y, G_GRID);
     d2 = MENU[menu_row].d2;
     if (menu_row == ROW_KIT && ms_render.status[0] == 'K') {
         d2 = ms_render.status;
@@ -134,7 +135,7 @@ static void draw_menu(void *canvas)
     if (menu_row == ROW_BOUNCE && sb_state() != SB_OFF) {
         d2 = "SKIPBACK IS ON";
     }
-    ui_text(launcher_text, canvas, MENU[menu_row].d1, 4, 93, G_DIM);
+    ui_text(launcher_text, canvas, MENU[menu_row].d1, 4, UI_MENU_DIVIDER_Y, G_DIM);
     ui_text(launcher_text, canvas, d2, 4, 104, G_DIM);
 }
 
@@ -148,9 +149,9 @@ void draw_ask(void *canvas)
     gfx_rect(9, 31, 110, 54, G_FRAME);
     ui_icon(ICON_WARN, 14, 36, G_HI);
     ui_text(launcher_text, canvas, "OVERWRITE?", 26, 34, G_HI);
-    if (name_owner == 1u || name_owner == 8u) {
+    if (name_owner == NAME_OWNER_SMF || name_owner == NAME_OWNER_SMF_PART) {
         line[0] = 0;
-        str_append_lim(line, name_owner == 8u ? (const char *)su_name : (const char *)smf_name_base, LINE_END);
+        str_append_lim(line, name_owner == NAME_OWNER_SMF_PART ? (const char *)su_name : (const char *)smf_name_base, LINE_END);
         str_append_lim(line, ".mid", LINE_END);
         file = line;
     } else {
@@ -171,7 +172,7 @@ void draw_ask(void *canvas)
 
 void ask_key(u32 bit)
 {
-    if (name_owner == 8u) {
+    if (name_owner == NAME_OWNER_SMF_PART) {
         if (bit == KEY_OK) {
             su_overwrite_yes();
             state = su_back;
@@ -181,7 +182,7 @@ void ask_key(u32 bit)
         }
         return;
     }
-    if (name_owner == 1u) {
+    if (name_owner == NAME_OWNER_SMF) {
         if (bit == KEY_OK) {
             smf_overwrite_yes();
             state = S_SMF;
@@ -226,7 +227,9 @@ static void service(void)
     }
 }
 
-static void remember(void *self)
+/* Debug capture only: the stock screen object our draw hook was called on,
+ * its vtable and its child pointer. Changes nothing in the stock UI. */
+static void record_stock_screen_ptrs(void *self)
 {
     self_seen = (u32)self;
     if (self_seen >= OS_RAM_BASE) {
@@ -282,7 +285,7 @@ int c_draw(void *self, void *canvas)
 {
     enter_n++;
     ensure_init();
-    remember(self);
+    record_stock_screen_ptrs(self);
     fresh_entry_check();
     service();
     draw_n++;
@@ -402,7 +405,7 @@ static int key_event(void *self, void *ev)
         bn_abort();
         sb_abort();
         func_held = 0;
-        name_owner = 0;
+        name_owner = NAME_OWNER_SYNTH;
         pr_confirm = CONFIRM_NONE;
         rst_state = 0;
         state = S_MENU;
@@ -590,7 +593,8 @@ int c_pad(void *self, int b4, int a6)
         return 0;
     }
     pad_note = MS_PAD_NOTES[idx];
-    PAD_RGB_SET(idx, vel == 0 ? 0 : 0, vel == 0 ? 0 : 6, vel == 0 ? 2 : 0);
+    PAD_RGB_SET(idx, PAD_RGB_TURN_OFF, vel == 0 ? PAD_RGB_TURN_OFF : PAD_RGB_HIT,
+                vel == 0 ? PAD_RGB_TURN_ON : PAD_RGB_TURN_OFF);
     if (vel == 0) {
         ms_note_off((u8)pad_note);
     } else {

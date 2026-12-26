@@ -123,6 +123,19 @@ typedef void (*fx_process_fn)(void *self, void *in, void *out, void *key);
 #define MUTE_DRUM      0xC14F7798u
 #define MUTE_MIDI      0xC14F7DB0u
 #define GFX_FB_ADDR    0xC14B8400u
+/* OLED frame buffer: 128x128, 4 bits a pixel */
+#define GFX_FB_WIDTH   128u
+#define GFX_FB_HEIGHT  128u
+#define GFX_FB_BYTES   (GFX_FB_WIDTH * GFX_FB_HEIGHT / 2u)
+
+/* Performance pads and their LED levels for PAD_RGB_SET(pad, r, g, b) */
+#define SMPLTREK_PAD_COUNT   15u
+#define PAD_RGB_TURN_OFF     0
+#define PAD_RGB_TURN_ON      2 /* idle: dim blue */
+#define PAD_RGB_HIT          6 /* held: green */
+
+/* "our state is initialised" marker; RAM is junk until the first entry */
+#define CHICKEN_INIT_MAGIC   0x4D53524Fu
 
 /* Front-panel key codes (ev->key) and the VALUE encoder index */
 #define KEY_UP 17u

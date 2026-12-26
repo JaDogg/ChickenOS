@@ -161,7 +161,7 @@ void gen_key(u32 bit)
     } else if (bit == KEY_OK) {
         if (su_gen(&cfg) == 0) {
             su_back = S_GEN;
-            name_owner = 8;
+            name_owner = NAME_OWNER_SMF_PART;
             su_name_gen(gen_part_name(cfg.part), cfg.seed);
             name_edit_bind(su_name, &su_ncur, 1);
             state = S_NAME;

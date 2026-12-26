@@ -21,14 +21,14 @@ extern u8 synth_pmax(int pi);
  * (0 HIFI 48k, 1 MID 24k, 2 LOFI 12k). The corner being edited reads
  * ms_cfg (live edit buffer), the others read ms_slots. */
 #define VEC_MIN_W 322u /* ~2% of 16129 */
-static float vec_acc[1024] SEC_FAR;
+static float vec_acc[MS_SUB_FRAMES] SEC_FAR;
 static ms_voice_t vec_vx[3] SEC_FAR;
 static ms_config_t vec_cfg;
 static u32 vec_w[4];
 static float vec_up_prev[3];
 u32 vec_set; /* chord note being rendered; 0 outside chord kits */
 static ms_voice_t ch_vx[2][4] SEC_FAR;
-static float ch_mix[1024] SEC_FAR;
+static float ch_mix[MS_SUB_FRAMES] SEC_FAR;
 u8 kit_up[30] SEC_FAR; /* 3rd, 5th per pad */
 u8 kit_nv;
 u8 ms_kit_choke; /* 1 = every pad in choke group 1 (mono) */

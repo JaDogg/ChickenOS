@@ -31,6 +31,9 @@
 #define UI_LIST_ROW_STEP12 12
 
 #define UI_MENU_FIRST_Y 14
+#define UI_MENU_DIVIDER_Y 93 /* rule above the two description lines */
+/* menu rows that fit above the divider */
+#define UI_MENU_ROWS ((unsigned)((UI_MENU_DIVIDER_Y - UI_MENU_FIRST_Y) / UI_LIST_ROW_STEP11))
 #define UI_KITCFG_FIRST_Y 13
 #define UI_BOUNCE_ROWS_Y0 30
 #define UI_PICK_FIRST_Y 14

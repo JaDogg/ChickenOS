@@ -5,6 +5,7 @@
  * Statics are .data: the tap must never see unzeroed .far. */
 #include "skipback.h"
 #include "core/stock.h"
+#include "core/obuf.h"
 #include "core/str.h"
 #include "core/file_replace.h"
 #include "smf.h"
@@ -18,7 +19,7 @@
 #define CHUNKS_PER_DRAW 4u
 
 /* the synth's staging buffer: every user fills and writes it in one call */
-extern unsigned short obuf[4096];
+extern unsigned short obuf[OBUF_SAMPLES];
 static short *ring SEC_DATA;
 static render_fn orig SEC_DATA;
 static volatile u32 sbk_state SEC_DATA;

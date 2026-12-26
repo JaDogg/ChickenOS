@@ -2,6 +2,7 @@
 #ifndef SYNTH_INTERNAL_H
 #define SYNTH_INTERNAL_H
 
+#include "core/obuf.h"
 #include "macro_synth.h"
 
 #define PAYLOAD_BYTES 0x20000u
@@ -22,11 +23,11 @@ extern float ms_rate_f;
 extern float ms_khz;
 void ms_set_decim(u32 sh);
 
-extern float sub_va[1024];
-extern float sub_fm[1024];
-extern float sub_nz[1024];
-extern float sub_work[1024];
-extern u16 obuf[4096];
+extern float sub_va[MS_SUB_FRAMES];
+extern float sub_fm[MS_SUB_FRAMES];
+extern float sub_nz[MS_SUB_FRAMES];
+extern float sub_work[MS_SUB_FRAMES];
+extern u16 obuf[OBUF_SAMPLES];
 extern float aud_ring[MS_RING_FRAMES];
 
 extern const float lfo_beats[8];

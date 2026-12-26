@@ -13,7 +13,7 @@
 u16 pf_used;
 char pf_slot_name[PF_SLOTS][9];
 char pf_status[24];
-u8 pf_corner_name[4][9];
+u8 pf_corner_name[PF_CORNERS][PF_NAME + 1u];
 u8 pf_preset_name[9];
 static u8 names_ready;
 /* card I/O buffer in payload RAM, not the task stack (as smf.c's filebuf) */

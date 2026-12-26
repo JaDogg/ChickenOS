@@ -292,7 +292,7 @@ int ms_kit_shift; /* WAV kits: semitones from the sample's note to ROOT */
 
 #define WAV_PAD_MAX (2u * MS_RATE) /* same 2 s cap as the synth pads */
 #define WAV_FADE 240u              /* 5 ms fade when the cap cuts the sample */
-#define WAV_WIN_BYTES 4096u        /* input window lives in sub_va */
+#define WAV_WIN_BYTES (MS_SUB_FRAMES * 4u) /* input window lives in sub_va */
 #define WAV_SILENT 48u
 #define WAV_SLICE_IN 48u           /* 1 ms fade in on a slice */
 
@@ -489,7 +489,7 @@ static void kit_set_release(u32 frames)
 }
 
 
-/* Record layout, as m_theory/write_stk.py (kits from it play on hardware):
+/* Record layout:
  * ISDT(16) + plain 44-byte WAV header + PCM + 0 or 2 zeros to a 4-byte
  * boundary. The ISDT size counts all four. */
 /* Start of pad p: the headers go out as one write (pad 0's ISDT is part of
@@ -643,7 +643,7 @@ static void kit_status(void)
 /* One draw visit: up to 8192 mono frames, 2048 a file_write. */
 static u32 kit_step(void)
 {
-    u32 budget = ms_wav.on ? 4096u : 8192u;
+    u32 budget = ms_wav.on ? MS_BLOCK_FRAMES : MS_BLOCK_FRAMES * MS_BLOCKS_PER_VISIT;
     wav_win_n = 0; /* sub_va may have been used since the last visit */
     while (budget > 0u && ms_render.state == MS_R_RENDERING) {
         u32 frames = kit_pad_frames(ms_render.kit_pad);
@@ -664,8 +664,8 @@ static u32 kit_step(void)
         while (done < n) {
             u32 m = n - done;
             u32 i;
-            if (m > 1024u) {
-                m = 1024u;
+            if (m > MS_SUB_FRAMES) {
+                m = MS_SUB_FRAMES;
             }
             kit_voices_render(m);
             for (i = 0; i < m; i++) {
@@ -760,7 +760,7 @@ void ms_render_begin(const ms_config_t *c)
         return;
     }
     ms_render.frames_total = render_frames();
-    ms_render.blocks_total = (ms_render.frames_total + 4095u) / 4096u;
+    ms_render.blocks_total = (ms_render.frames_total + MS_BLOCK_FRAMES - 1u) / MS_BLOCK_FRAMES;
     if (open_render_file() != 0u) {
         render_fail(0xFFFEu);
         return;
@@ -787,7 +787,7 @@ void ms_overwrite_confirm(void)
         return;
     }
     ms_render.frames_total = render_frames();
-    ms_render.blocks_total = (ms_render.frames_total + 4095u) / 4096u;
+    ms_render.blocks_total = (ms_render.frames_total + MS_BLOCK_FRAMES - 1u) / MS_BLOCK_FRAMES;
     r = open_render_file(); /* unlinks first, then opens */
     if (r != 0u) {
         render_fail(r);
@@ -847,7 +847,7 @@ u32 ms_render_step(void)
     ms_dbg_phase = 2;
     for (b = 0; b < MS_BLOCKS_PER_VISIT; b++) {
         u32 remaining = ms_render.frames_total - ms_render.frame_in_file;
-        u32 n = remaining < 4096u ? remaining : 4096u;
+        u32 n = remaining < MS_BLOCK_FRAMES ? remaining : MS_BLOCK_FRAMES;
         u32 sub = 0;
         u32 chunk_frames = 0; /* frames staged in obuf since the last write */
         u32 r;
@@ -857,8 +857,8 @@ u32 ms_render_step(void)
         while (sub < n) {
             u32 m = n - sub;
             u32 i;
-            if (m > 1024u) {
-                m = 1024u;
+            if (m > MS_SUB_FRAMES) {
+                m = MS_SUB_FRAMES;
             }
             ms_dbg_phase = 3;
             ms_vec_render(m);
@@ -880,7 +880,7 @@ u32 ms_render_step(void)
             sub += m;
             ms_render.frame_in_file += m;
             chunk_frames += m;
-            if (chunk_frames == 2048u || sub >= n) {
+            if (chunk_frames == OBUF_STEREO_FRAMES || sub >= n) {
                 if (ms_obuf_probe == 0u) {
                     ms_obuf_probe = (u32)obuf[0] | ((u32)obuf[1] << 16);
                     if (ms_obuf_probe == 0u) {

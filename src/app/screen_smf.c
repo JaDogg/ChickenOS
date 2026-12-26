@@ -80,7 +80,7 @@ void draw_smf(void *canvas)
 void smf_key(u32 bit)
 {
     if (bit == KEY_OK && smf_export_ok()) {
-        name_owner = 1;
+        name_owner = NAME_OWNER_SMF;
         smf_name_default();
         name_edit_bind(smf_name_base, &smf_name_cursor, 1);
         state = S_NAME;

@@ -17,6 +17,7 @@
 #define PF_VERSION 1u
 #define PF_VEC_VERSION 2u
 #define PF_NAME 8u
+#define PF_CORNERS 4u
 #define PF_PICKS 26u /* corner knob: 10 built-in voices, then the 16 card ENGINE slots */
 #define PF_ENG_PARAMS 70u                          /* params 0..69 = voice (incl. OCT, OSC2 engine) */
 #define PF_VEC_PARAMS (MS_PARAM_COUNT - PF_ENG_PARAMS)
@@ -31,7 +32,7 @@ enum { PF_OK = 0, PF_ERR_OPEN, PF_ERR_IO, PF_ERR_FORMAT, PF_ERR_EMPTY };
 extern u16 pf_used;                      /* bit n = slot n has a file (set by pf_scan) */
 extern char pf_slot_name[PF_SLOTS][9];   /* name read from each used slot (set by pf_scan) */
 extern char pf_status[24];
-extern u8 pf_corner_name[4][9];          /* live corner names, '_' = blank */
+extern u8 pf_corner_name[PF_CORNERS][PF_NAME + 1u];          /* live corner names, '_' = blank */
 
 extern u8 pf_preset_name[9];             /* vector preset name written by encode */
 void pf_names_init(void);                /* default "CORNER_A".."CORNER_D" (once) */

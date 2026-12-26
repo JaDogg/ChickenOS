@@ -73,7 +73,7 @@ void skip_key(u32 bit)
                     name[k] = k < 3u ? (u8)"SKP"[k] : (u8)'_';
                 }
                 name[8] = 0;
-                edit_name(5u, name, 1);
+                edit_name(NAME_OWNER_SKIPBACK, name, 1);
             }
         } else if (sb_state() == SB_HELD) {
             u8 name[9];
@@ -83,7 +83,7 @@ void skip_key(u32 bit)
                 name[k] = k < 3u ? (u8)"SKP"[k] : (u8)'_';
             }
             name[8] = 0;
-            edit_name(5u, name, 1);
+            edit_name(NAME_OWNER_SKIPBACK, name, 1);
         }
     } else if (bit == KEY_DELETE) {
         sb_stop();

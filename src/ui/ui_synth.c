@@ -381,7 +381,7 @@ void ui_synth_value_turn(int delta)
     } else if (state == S_SMF) {
         smf_key(delta > 0 ? KEY_UP : KEY_DOWN);
     } else if (state == S_KITCFG) {
-        if (kit_row < 3u || kit_row > 4u) {
+        if (kit_row < KIT_ROW_FILE || kit_row > KIT_ROW_BUILD) {
             kitcfg_key(more);
         } else {
             kitcfg_key(next);

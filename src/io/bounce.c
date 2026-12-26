@@ -5,16 +5,17 @@
 #include "bounce_logic.h"
 #include "bounce_stream.h"
 #include "core/stock.h"
+#include "core/obuf.h"
 #include "skipback.h"
 #include "smf.h"
 
 
 #define START_TIMEOUT_MS 3000u
 #define REC_SLACK_MS 2000u
-#define CHUNK_FRAMES 2048u /* 8 KiB a write, as the skipback save */
+#define CHUNK_FRAMES OBUF_STEREO_FRAMES /* 8 KiB a write, as the skipback save */
 #define CHUNKS_PER_DRAW 4u
 #define BUF ((unsigned *)(void *)obuf)
-extern unsigned short obuf[4096];
+extern unsigned short obuf[OBUF_SAMPLES];
 
 unsigned char bn_clip SEC_DATA = 1u;
 unsigned char bn_len_clip SEC_DATA;

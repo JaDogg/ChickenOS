@@ -80,6 +80,6 @@ void bounce_key(u32 bit)
         u8 name[9];
 
         bn_default_name(name);
-        edit_name(6u, name, 1);
+        edit_name(NAME_OWNER_BOUNCE, name, 1);
     }
 }

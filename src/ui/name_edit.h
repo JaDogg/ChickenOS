@@ -4,6 +4,8 @@
 
 #include "core/types.h"
 
+#define NE_NAME_LEN 8u /* characters; buffers hold one more for the NUL */
+
 void ne_set_cstr(const char *s, u8 *buf, u8 *cur);
 void ne_load_pad(u8 *buf, u8 *cur, const u8 *src);
 u8 ne_up_ch(u8 c);
