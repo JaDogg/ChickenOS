@@ -60,7 +60,7 @@ static void kit_name_auto(void)
                : sc < 36u ? (char)('A' + sc - 10u) : '_';
     }
     for (k = 0; KIT_ROOT[kit_rt_idx()][k]; k++) {
-        n[i++] = KIT_ROOT[kit_root][k];
+        n[i++] = KIT_ROOT[kit_rt_idx()][k];
     }
     n[i++] = (char)('0' + kit_oct);
     if (ms_wav.on) {
@@ -82,7 +82,9 @@ static void kit_name_auto(void)
         }
     }
     if (kit_chord) {
-        n[7] = '-';
+        for (i = 8u; i > 0u && n[i - 1u] == '_'; i--) {
+        }
+        n[i < 7u ? i : 7u] = '-';
     }
     n[8] = 0;
     ne_set_cstr(n, ms_render.name_base, &ms_render.name_cursor);
@@ -132,8 +134,7 @@ void draw_kit(void *canvas)
     ui_chrome(canvas, launcher_text, "STK KIT",
               ms_render.state == MS_R_RENDERING ? "CLR:STOP" : "CLR:BACK");
     line[0] = 0;
-    str_append_lim(line, (const char *)ms_render.name_base, LINE_END);
-    str_append_lim(line, ".stk", LINE_END);
+    str_path_build_trim(line, "", (const char *)ms_render.name_base, 0u, ".stk");
     ui_text(launcher_text,canvas, line, 4, 20, G_HI);
     ui_text(launcher_text,canvas, "to Pool/Kit", 4, 34, G_DIM);
     gfx_rect(4, 52, 120, 12, G_FRAME);
@@ -179,8 +180,7 @@ void draw_kitcfg(void *canvas)
             str_append_u32(line, kit_oct);
         } else if (i == KIT_ROW_FILE) {
             label = "FILE";
-            str_append_lim(line, (const char *)ms_render.name_base, LINE_END);
-            str_append_lim(line, ".stk", LINE_END);
+            str_path_build_trim(line, "", (const char *)ms_render.name_base, 0u, ".stk");
         } else if (i == KIT_ROW_BUILD) {
             if (sel) {
                 gfx_fill(UI_LIST_MARGIN_X, y, UI_LIST_INNER_W, UI_LIST_ROW_H11, G_INV_BG);

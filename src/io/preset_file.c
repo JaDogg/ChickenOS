@@ -233,7 +233,7 @@ int pf_decode_vector(const u8 *buf, u32 n)
         p += PF_NAME;
     }
     for (i = 0; i < PF_VEC_PARAMS; i++) {   /* vector params beyond vcnt keep live values */
-        vv[i] = i < vcnt ? clamp_param(PF_ENG_PARAMS + i, p[i]) : i >= PF_VEC_PARAMS - 2u ? 0u /* older file: LFO shapes = sine */
+        vv[i] = i < vcnt ? clamp_param(PF_ENG_PARAMS + i, p[i]) : i >= PI_VEC_XWAVE - PF_ENG_PARAMS ? 0u /* older file: sine LFOs, 0 ms */
                                                         : MS_PARAM(&ms_cfg, PF_ENG_PARAMS + i);
     }
     p += vcnt;

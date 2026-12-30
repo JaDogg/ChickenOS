@@ -293,7 +293,7 @@ static void vec_keep_swap(const ms_config_t *src)
     ms_cfg.vec_x = k.vec_x; ms_cfg.vec_y = k.vec_y;
     ms_cfg.vec_mode = k.vec_mode;
     ms_cfg.rnd_pitch = k.rnd_pitch; ms_cfg.rnd_secs = k.rnd_secs;
-    ms_cfg.rnd_name = k.rnd_name; 
+    ms_cfg.rnd_name = k.rnd_name; ms_cfg.rnd_ms = k.rnd_ms;
     ms_cfg.vec_xdepth = k.vec_xdepth; ms_cfg.vec_xrate = k.vec_xrate;
     ms_cfg.vec_ydepth = k.vec_ydepth; ms_cfg.vec_yrate = k.vec_yrate;
     ms_cfg.vec_xwave = k.vec_xwave; ms_cfg.vec_ywave = k.vec_ywave;

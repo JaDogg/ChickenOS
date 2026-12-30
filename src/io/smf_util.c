@@ -213,10 +213,16 @@ void su_name_default(void)
         }
         su_name[i] = c;
     }
+    while (i > 0u && su_name[i - 1u] == '_') {
+        i--;
+    }
+    if (i > 7u) {
+        i = 7u;
+    }
+    su_name[i++] = (u8)(mode == SU_TRIM ? 'T' : mode == SU_APPEND ? 'A' : mode == SU_SHIFT ? 'S' : mode == SU_FLIP ? 'F' : 'H');
     while (i < 8u) {
         su_name[i++] = '_';
     }
-    su_name[7] = (u8)(mode == SU_TRIM ? 'T' : mode == SU_APPEND ? 'A' : mode == SU_SHIFT ? 'S' : mode == SU_FLIP ? 'F' : 'H');
     su_name[8] = 0;
     su_ncur = 0;
 }

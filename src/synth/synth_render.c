@@ -11,6 +11,8 @@
 #include "core/str.h"
 #include "core/stock.h"
 #include "name_edit.h"
+#include "normalise.h"
+#include "settings.h"
 
 extern u8 synth_is_stepped(int pi);
 extern u8 synth_pmax(int pi);
@@ -108,8 +110,22 @@ static void kit_drop_tmp(void)
     }
 }
 
+/* NORMALISE ON: the finished temp file is scaled before it gets its name; the
+ * render stays MS_R_RENDERING until that is done. */
+static nz_job_t nz_job SEC_DATA = {0};
+static u8 nz_live SEC_DATA = 0;
+
+static void nz_drop(void)
+{
+    if (nz_live) {
+        nz_abort(&nz_job);
+        nz_live = 0;
+    }
+}
+
 static void render_fail(u32 err)
 {
+    nz_drop();
     ms_render.err = err;
     wav_close();
     if (ms_render.fil != 0) {
@@ -140,6 +156,7 @@ void ms_render_init(void)
     ms_render.name_cursor = 0;
     for (i = 0; i < 8u; i++) {
         ms_render.name_base[i] = 0;
+        ms_render.synth_name[i] = 0;
     }
     ms_render.filename[0] = 0;
     ms_render.path[0] = 0;
@@ -149,11 +166,11 @@ void ms_render_init(void)
     release_frame = 0xFFFFFFFFu;
 }
 
-static void rebuild_filename_from_base(void)
+void ms_render_apply_name(void)
 {
-    str_path_build(ms_render.path, "SmplTrek/Pool/Audio/",
-                   (const char *)ms_render.name_base, ".wav");
-    str_path_build(ms_render.filename, "", (const char *)ms_render.name_base, ".wav");
+    str_path_build_trim(ms_render.path, "SmplTrek/Pool/Audio/",
+                        (const char *)ms_render.synth_name, 0u, ".wav");
+    str_path_build_trim(ms_render.filename, "", (const char *)ms_render.synth_name, 0u, ".wav");
 }
 
 /* 4 letters A-Z from an FNV-1a hash of the whole patch. */
@@ -162,7 +179,10 @@ void ms_param_hash4(char *out4)
     const u8 *b = (const u8 *)&ms_cfg;
     u32 h = 2166136261u;
     u32 i;
-    for (i = 0; i < sizeof(ms_cfg); i++) {
+    /* rnd_ms is the last byte: left out at 0 so auto names stay as before */
+    u32 n = sizeof(ms_cfg) - (ms_cfg.rnd_ms == 0u ? 1u : 0u);
+
+    for (i = 0; i < n; i++) {
         h = (h ^ b[i]) * 16777619u;
     }
     for (i = 0; i < 4u; i++) {
@@ -173,7 +193,7 @@ void ms_param_hash4(char *out4)
 
 void ms_name_set(const char *s)
 {
-    ne_set_cstr(s, ms_render.name_base, &ms_render.name_cursor);
+    ne_set_cstr(s, ms_render.synth_name, &ms_render.name_cursor);
 }
 
 static void set_name_base_from_default(u8 note)
@@ -188,9 +208,10 @@ static void set_name_base_from_default(u8 note)
 
 static u32 render_frames(void)
 {
-    u32 secs = ms_cfg.rnd_secs;
+    u32 n = ms_cfg.rnd_secs * MS_RATE + ms_cfg.rnd_ms * (MS_RATE / 1000u * MS_LEN_MS_STEP);
 
-    return (secs < MS_SECS_MIN ? MS_SECS_MIN : secs) * MS_RATE;
+    /* 0 s 0 ms still renders one step */
+    return n ? n : MS_RATE / 1000u * MS_LEN_MS_STEP;
 }
 
 /* Replace a file. Opening it first means a card that will not open files
@@ -317,7 +338,7 @@ static u32 kit_channels(void)
 
 static u32 kit_pad_frames(u32 p)
 {
-    u32 s = ms_cfg.rnd_secs;
+    u32 len;
     if (ms_wav.on && ms_wav.slices) {
         u32 n;
         if (p >= ms_wav.slices) {
@@ -335,13 +356,9 @@ static u32 kit_pad_frames(u32 p)
         u32 n = (u32)((float)(ms_wav.frames - 1u) * inv) + 1u;
         return n > WAV_PAD_MAX ? WAV_PAD_MAX : n;
     }
-    if (s > 2u) {
-        s = 2u; /* 2 s mono = 192 KB a pad, like the factory kits */
-    }
-    if (s < 1u) {
-        s = 1u;
-    }
-    return s * MS_RATE;
+    len = render_frames();
+    /* 2 s mono = 192 KB a pad, like the factory kits */
+    return len > 2u * MS_RATE ? 2u * MS_RATE : len;
 }
 
 static void wav_start_pad(u32 p)
@@ -641,6 +658,54 @@ static void kit_status(void)
 }
 
 /* One draw visit: up to 8192 mono frames, 2048 a file_write. */
+static void nz_begin(const nz_span_t *spans, u32 n)
+{
+    kit_tmp_live = 0; /* the job owns the temp file now */
+    if (nz_start(&nz_job, kit_tmp, ms_render.path, spans, n) == NZ_ERR) {
+        render_fail(0xFFFCu);
+        return;
+    }
+    nz_live = 1;
+    set_text_status("NORMALISING");
+}
+
+/* PCM of each pad in the finished kit, laid out as written above. */
+static void kit_normalise(void)
+{
+    nz_span_t spans[15];
+    u32 off = STK_PRELUDE_BYTES; /* ends with pad 0's ISDT */
+    u32 ch = kit_channels();
+    u32 p;
+
+    for (p = 0; p < 15u; p++) {
+        u32 frames = kit_pad_frames(p);
+
+        off += p ? 60u : 44u;
+        spans[p].off = off;
+        spans[p].bytes = frames * 2u * ch;
+        off += spans[p].bytes + kit_pad_tail(frames, ch);
+    }
+    nz_begin(spans, 15u);
+}
+
+static u32 nz_render_step(void)
+{
+    u32 st = nz_step(&nz_job);
+
+    if (st == NZ_RUN) {
+        return ms_render.state;
+    }
+    if (st != NZ_DONE) {
+        render_fail(0xFFFCu);
+        return ms_render.state;
+    }
+    nz_live = 0;
+    set_text_status(ms_render.kit ? "KIT DONE" : "RENDER DONE");
+    ms_render.kit = 0;
+    ms_render.state = MS_R_DONE;
+    return ms_render.state;
+}
+
 static u32 kit_step(void)
 {
     u32 budget = ms_wav.on ? MS_BLOCK_FRAMES : MS_BLOCK_FRAMES * MS_BLOCKS_PER_VISIT;
@@ -710,6 +775,10 @@ static u32 kit_step(void)
                 ms_render.fil = 0;
                 wav_close();
                 release_frame = 0xFFFFFFFFu;
+                if (r == 0u && st_normalise) {
+                    kit_normalise();
+                    return ms_render.state;
+                }
                 if (r == 0u) {
                     r = file_replace(kit_tmp, ms_render.path);
                     /* from here the temp file is the only copy: keep it */
@@ -748,7 +817,7 @@ void ms_render_begin(const ms_config_t *c)
     for (i = 0; i < 3u; i++) {
         (void)FILE_MKDIR(pool_dirs[i]); /* ignore: may already exist */
     }
-    rebuild_filename_from_base();
+    ms_render_apply_name();
     /* Never silently overwrite: check first, ask if it exists. The
      * default (no check plugged in) assumes it exists, so the popup
      * always shows until D-exp-1 pins the real primitive. */
@@ -822,6 +891,7 @@ void ms_render_abort(void)
     }
     wav_close();
     kit_drop_tmp();
+    nz_drop();
     ms_render.kit = 0;
     ms_render.state = MS_R_IDLE;
     release_frame = 0xFFFFFFFFu;
@@ -837,6 +907,9 @@ u32 ms_render_step(void)
     u32 b;
     if (ms_render.state != MS_R_RENDERING) {
         return ms_render.state;
+    }
+    if (nz_live) {
+        return nz_render_step();
     }
     if (ms_render.kit) {
         return kit_step();
@@ -910,6 +983,12 @@ u32 ms_render_step(void)
             r = finish_render_file();
             ms_render.fil = 0;
             release_frame = 0xFFFFFFFFu;
+            if (r == 0u && st_normalise) {
+                nz_span_t span = {44u, ms_render.frames_total * 4u};
+
+                nz_begin(&span, 1u);
+                return ms_render.state;
+            }
             if (r == 0u) {
                 r = file_replace(kit_tmp, ms_render.path);
                 kit_tmp_live = 0; /* on failure the tmp is the only copy: keep it */
@@ -937,6 +1016,6 @@ void ms_set_file_exists_fn(ms_file_exists_fn fn)
 void ms_render_arm_defaults(void)
 {
     set_name_base_from_default(ms_cfg.rnd_pitch);
-    rebuild_filename_from_base();
+    ms_render_apply_name();
     set_text_status("RENDER ARMED");
 }

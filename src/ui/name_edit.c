@@ -108,8 +108,10 @@ static void ensure_bound(void)
         bind(smf_name_base, &smf_name_cursor);
     } else if (name_owner == NAME_OWNER_SMF_PART) {
         bind(su_name, &su_ncur);
-    } else if (name_owner == NAME_OWNER_KIT || name_owner == NAME_OWNER_SYNTH) {
+    } else if (name_owner == NAME_OWNER_KIT) {
         bind(ms_render.name_base, &ms_render.name_cursor);
+    } else if (name_owner == NAME_OWNER_SYNTH || name_owner == NAME_OWNER_SYNTH_FILE) {
+        bind(ms_render.synth_name, &ms_render.name_cursor);
     } else if (ne_buf != pr_name) {
         bind(pr_name, &pr_ncur);
     }
@@ -222,7 +224,7 @@ static void grid_move(u32 bit)
 static const char *owner_hint(void)
 {
     /* the physical OK types a character; the right AUX key (SELR) commits */
-    return name_owner >= NAME_OWNER_KIT && name_owner != NAME_OWNER_SKIPBACK && name_owner != NAME_OWNER_BOUNCE && name_owner != NAME_OWNER_SMF_PART ? "SELR:DONE" : "SELR:SAVE";
+    return name_owner >= NAME_OWNER_KIT && name_owner != NAME_OWNER_SKIPBACK && name_owner != NAME_OWNER_BOUNCE && name_owner != NAME_OWNER_SMF_PART && name_owner != NAME_OWNER_SYNTH_FILE ? "SELR:DONE" : "SELR:SAVE";
 }
 
 static void key_cell(void *canvas, int x, int y, int w, const char *s, int on, u8 fg, u8 frame)
@@ -256,7 +258,8 @@ void name_draw(void *canvas)
             ui_text(launcher_text, canvas, line, x + 3, 18, G_HI);
         }
     }
-    if (name_owner < NAME_OWNER_CORNER || name_owner == NAME_OWNER_SKIPBACK || name_owner == NAME_OWNER_BOUNCE || name_owner == NAME_OWNER_SMF_PART) {
+    if (name_owner < NAME_OWNER_CORNER || name_owner == NAME_OWNER_SKIPBACK || name_owner == NAME_OWNER_BOUNCE || name_owner == NAME_OWNER_SMF_PART
+        || name_owner == NAME_OWNER_SYNTH_FILE) {
         ui_text(launcher_text, canvas, name_owner == NAME_OWNER_SMF || name_owner == NAME_OWNER_SMF_PART ? ".mid" : (name_owner == NAME_OWNER_KIT ? ".stk" : ".wav"),
                 8 + (int)NE_NAME_LEN * 14 - 26, 32, G_DIM);
     }
@@ -307,6 +310,13 @@ static void name_finish(u32 bit)
             ne_buf[i] = ne_orig[i];
         }
         *ne_cur = ne_orig_cur;
+    }
+    if (name_owner == NAME_OWNER_SYNTH_FILE) {
+        if (bit == KEY_OK || bit == KEY_CANCEL) {
+            ms_render_apply_name();
+            state = S_SYNTH;
+        }
+        return;
     }
     if (name_owner == NAME_OWNER_SMF_PART) {
         if (bit == KEY_OK) {

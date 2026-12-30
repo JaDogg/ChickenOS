@@ -18,7 +18,7 @@ typedef enum {
     K_Q,
     K_TENTHS,
     K_SLOT,
-    K_LFORATE
+    K_LFORATE, K_CSEC
 } KKind;
 
 typedef struct {
@@ -142,7 +142,8 @@ enum {
     PI_VEC_XRATE,
     PI_VEC_YDEPTH,
     PI_VEC_YRATE,
-    PI_VEC_XWAVE, PI_VEC_YWAVE
+    PI_VEC_XWAVE, PI_VEC_YWAVE,
+    PI_RND_MS
 };
 
 void fmt_value(const Knob *kn, u8 v, char *out);

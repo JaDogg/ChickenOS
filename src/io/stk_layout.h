@@ -70,7 +70,7 @@ static inline u32 kit_write_pad_headers(u8 *b, u32 pad, u32 frames, u32 channels
 
 static inline void kit_set_path(char *path, const u8 *name_base)
 {
-    str_path_build(path, "SmplTrek/Pool/Kit/", (const char *)name_base, ".stk");
+    str_path_build_trim(path, "SmplTrek/Pool/Kit/", (const char *)name_base, 0u, ".stk");
 }
 
 static inline void kit_path_to_tmp(char *tmp, const char *stk_path)
@@ -114,7 +114,11 @@ static inline void kit_write_prelude(u8 *b, const u8 *name_base, const u32 *rec_
     static const u8 magic[16] = {'V', 'D', 'K', '0', 0, 0, 0, 0,
                                  0, 0, 0, 0, 0x10, 0, 0, 0};
     static const char dir[] = "SmplTrek/Pool/Audio/Drum/";
-    u32 p, j, total, z;
+    u32 p, j, total, z, len = 8u;
+
+    while (len > 0u && (name_base[len - 1u] == '_' || name_base[len - 1u] == 0)) {
+        len--;
+    }
 
     for (z = 0; z < STK_PRELUDE_BYTES; z++) {
         b[z] = z < 16u ? magic[z] : 0;
@@ -135,7 +139,7 @@ static inline void kit_write_prelude(u8 *b, const u8 *name_base, const u32 *rec_
         u32 k = STK_DRUM_DIR_LEN;
 
         __builtin_memcpy(e, dir, STK_DRUM_DIR_LEN);
-        for (j = 0; j < 8u && name_base[j] != 0; j++) {
+        for (j = 0; j < len && name_base[j] != 0; j++) {
             e[k++] = name_base[j];
         }
         e[k++] = '/';

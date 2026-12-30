@@ -20,7 +20,8 @@ void draw_bounce(void *canvas)
     unsigned t = bn_frames() / (SB_RATE / 10u);
 
     ui_chrome(canvas, launcher_text, "BOUNCE",
-              st == BN_REC ? "RECORDING" : st == BN_SAVE ? "SAVING" : "OK:NAME");
+              st == BN_REC ? "RECORDING" : st == BN_SAVE ? "SAVING"
+              : st == BN_NORM ? "NORMALISE" : "OK:NAME");
     line[0] = 0;
     str_append_lim(line, "SCENE ", LINE_END);
     str_append_u32(line, bn_scene() + 1u);

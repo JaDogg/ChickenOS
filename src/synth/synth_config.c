@@ -214,7 +214,8 @@ const u16 ms_param_offsets[MS_PARAM_COUNT] = {
     OFF(vec_x), OFF(vec_y), OFF(vec_mode),
     OFF(rnd_pitch), OFF(rnd_secs), OFF(rnd_name), OFF(vec_xdepth),
     OFF(vec_xrate), OFF(vec_ydepth), OFF(vec_yrate),
-    OFF(vec_xwave), OFF(vec_ywave)
+    OFF(vec_xwave), OFF(vec_ywave),
+    OFF(rnd_ms)
 };
 
 /* --- blend / mutate / slots --- */

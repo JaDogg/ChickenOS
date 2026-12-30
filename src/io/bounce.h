@@ -2,7 +2,7 @@
 #ifndef BOUNCE_H
 #define BOUNCE_H
 
-enum { BN_IDLE = 0, BN_REC, BN_SAVE };
+enum { BN_IDLE = 0, BN_REC, BN_SAVE, BN_NORM };
 
 extern unsigned char bn_clip; /* 1: cursor track only, 0: whole scene */
 

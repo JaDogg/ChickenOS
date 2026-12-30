@@ -10,9 +10,11 @@
 #include "ui_synth.h"
 
 #define UT_ROWS 6u
+/* ut_page: the screen's three steps. */
+enum { UT_PAGE_MODE, UT_PAGE_PICK, UT_PAGE_EDIT };
 
 static u8 ut_page, ut_mode;
-/* page 2: edit the picked file. SHIFT acts at once on each key; FLIP picks one of three, OK applies; HUM edits knobs, OK applies. */
+/* UT_PAGE_EDIT: edit the picked file. SHIFT acts at once on each key; FLIP picks one of three, OK applies; HUM edits knobs, OK applies. */
 static int sh_semis, sh_ticks;
 static u8 fl_pick;
 static u8 hm_vel = 4, hm_time = 3, hm_gate = 3, hm_field;
@@ -22,7 +24,7 @@ static u16 hm_seed = 1;
 
 void util_enter(void)
 {
-    ut_page = 0;
+    ut_page = UT_PAGE_MODE;
     su_status[0] = 0;
     state = S_UTIL;
 }
@@ -72,7 +74,7 @@ static void hm_change(int d)
 static void edit_key(u32 bit)
 {
     if (bit == KEY_CLR) {
-        ut_page = 1;
+        ut_page = UT_PAGE_PICK;
         su_status[0] = 0;
         su_begin(ut_mode);
         return;
@@ -120,7 +122,7 @@ void draw_util(void *canvas)
 {
     u32 n, cur, i, first;
 
-    if (ut_page == 0u) {
+    if (ut_page == UT_PAGE_MODE) {
         static const char *const NAME[SU_MODES] = {"TRIM", "APPEND", "SHIFT", "FLIP", "HUMANISE"};
         static const char *const INFO[SU_MODES] = {"TRIM EDGE RESTS", "JOIN TWO FILES",
                                                    "PITCH UP/DN TIME L/R", "REVERSE TIME / PITCH",
@@ -136,7 +138,7 @@ void draw_util(void *canvas)
         ui_text(launcher_text, canvas, "CLR:BACK", 4, 101, G_DIM);
         return;
     }
-    if (ut_page == 2u) {
+    if (ut_page == UT_PAGE_EDIT) {
         static const char *const HL[HM_N] = {"VEL", "TIME", "GATE", "SEED"};
 
         if (ut_mode == SU_HUM) {
@@ -205,18 +207,18 @@ void draw_util(void *canvas)
 
 void util_key(u32 bit)
 {
-    if (ut_page == 0u) {
+    if (ut_page == UT_PAGE_MODE) {
         if (bit == KEY_UP || bit == KEY_DOWN) {
             ut_mode = (u8)(bit == KEY_UP ? (ut_mode ? ut_mode - 1u : SU_MODES - 1u) : (ut_mode + 1u) % SU_MODES);
         } else if (bit == KEY_OK) {
             su_begin(ut_mode);
-            ut_page = 1;
+            ut_page = UT_PAGE_PICK;
         } else if (bit == KEY_CLR) {
             state = S_MENU;
         }
         return;
     }
-    if (ut_page == 2u) {
+    if (ut_page == UT_PAGE_EDIT) {
         edit_key(bit);
         return;
     }
@@ -228,14 +230,14 @@ void util_key(u32 bit)
         if (su_pick()) {
             if (ut_mode >= SU_SHIFT) {
                 sh_semis = sh_ticks = 0;
-                ut_page = 2;
+                ut_page = UT_PAGE_EDIT;
             } else {
                 start_name();
             }
         }
     } else if (bit == KEY_CLR) {
         if (!su_up()) { /* at the top folder: back to the modes */
-            ut_page = 0;
+            ut_page = UT_PAGE_MODE;
             su_status[0] = 0;
         }
     }

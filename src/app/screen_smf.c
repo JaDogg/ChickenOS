@@ -58,15 +58,7 @@ void draw_smf(void *canvas)
     } else {
         ui_text(launcher_text,canvas, st, 20, 78, G_MID);
     }
-    line[0] = 0;
-    for (i = 0; i < 8u; i++) {
-        char one[2];
-
-        one[0] = (char)smf_name_base[i];
-        one[1] = 0;
-        str_append_lim(line, one, LINE_END);
-    }
-    str_append_lim(line, ".mid", LINE_END);
+    str_path_build_trim(line, "", (const char *)smf_name_base, 1u, ".mid");
     for (i = 0; line[i]; i++) {
         if (i >= 20u) {
             line[20] = 0;

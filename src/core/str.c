@@ -319,6 +319,10 @@ void fmt_value(const Knob *kn, u8 v, char *out)
         put_u(out, v);
         ui_str_append(out, "s");
         break;
+    case K_CSEC: /* 10 ms steps */
+        put_u(out, (v > 99u ? 99u : (u32)v) * 10u);
+        ui_str_append(out, "ms");
+        break;
     case K_LFORATE:
         ui_str_copy(out, LFOR_N[(v >> 4) & 7u]);
         break;

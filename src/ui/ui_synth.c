@@ -3,6 +3,7 @@
 #include "ui_gfx.h"
 #include "synth_factory_presets.h"
 #include "ui_synth.h"
+#include "name_edit.h"
 #include "ui_pic.h"
 #include "ui_style.h"
 #include "ui_synth_tab.h"
@@ -157,7 +158,7 @@ void ui_synth_draw(void *canvas, u8 tab, u8 page, UiTextFn text)
         return;
     }
     ui_fnbar(text, canvas, "<>",
-             tb->pic == SPIC_OUT ? (ms_render.state == MS_R_RENDERING ? "CLR:STOP" : "OK:RENDER") : tb->pic == SPIC_VEC ? "OK/EDIT" :
+             tb->pic == SPIC_OUT ? (ms_render.state == MS_R_RENDERING ? "CLR:STOP" : "OK/EDIT") : tb->pic == SPIC_VEC ? "OK/EDIT" :
              np > 1u ? "OK:PAGE" : "");
     ui_indicators(text, canvas, page, np, tab, ST_NTAB);
     if (tb->pic == SPIC_ENV_A || tb->pic == SPIC_ENV_F || tb->pic == SPIC_ENV_M) {
@@ -353,6 +354,10 @@ void ui_synth_screen_key(u32 bit)
         pr_confirm = 0;
         rst_state = 0;
         ct_enter();
+    } else if (bit == KEY_EDIT && tab == SPIC_OUT && ms_render.state != MS_R_RENDERING) {
+        name_owner = NAME_OWNER_SYNTH_FILE;
+        name_edit_bind(ms_render.synth_name, &ms_render.name_cursor, 1);
+        state = S_NAME;
     } else if (bit == KEY_CLR) {
         ms_render_abort();
         fx_audition_restore();

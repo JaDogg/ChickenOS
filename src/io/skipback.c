@@ -10,6 +10,7 @@
 #include "core/file_replace.h"
 #include "smf.h"
 #include "macro_synth.h"
+#include "settings.h"
 
 
 /* written like the synth render: 8 KiB from payload RAM, never straight
@@ -29,6 +30,8 @@ static Bs *volatile feed SEC_DATA; /* BOUNCE stream, in SB_STREAM */
 static void *fil SEC_DATA;
 static u32 save_at SEC_DATA, save_left SEC_DATA, save_total SEC_DATA; /* bytes */
 static const char *sbk_status SEC_DATA;
+static u32 save_gain SEC_DATA;
+static u8 io_norm SEC_DATA, io_held SEC_DATA; /* bounce file: normalise / waiting for it */
 #define DIR "SmplTrek/Pool/Audio/"
 static char path[sizeof(DIR) + 12] SEC_DATA = DIR; /* + 8 + ".wav" */
 static char err[] SEC_DATA = "OPEN ERR 00";
@@ -221,6 +224,8 @@ static void make_dirs(void)
 static int io_open(void *ctx)
 {
     (void)ctx;
+    io_norm = st_normalise;
+    io_held = 0;
     make_dirs();
     file_tmp_path(tmp_path, path);
     (void)FILE_UNLINK(tmp_path); /* a stale one from a stopped bounce */
@@ -245,7 +250,11 @@ static int io_close(void *ctx)
     (void)ctx;
     fil = 0;
     if (r == 0u) {
-        r = file_replace(tmp_path, path);
+        if (io_norm) {
+            io_held = 1; /* sb_file_normalise() renames it */
+        } else {
+            r = file_replace(tmp_path, path);
+        }
     }
     return r != 0u;
 }
@@ -267,6 +276,18 @@ const BsIo *sb_file_io(const unsigned char *name)
 
     set_path(name);
     return &IO;
+}
+
+int sb_file_normalise(nz_job_t *job, unsigned frames)
+{
+    nz_span_t span = {44u, frames * 4u};
+
+    if (!io_held) {
+        return 0;
+    }
+    io_held = 0;
+    (void)nz_start(job, tmp_path, path, &span, 1u); /* NZ_ERR shows at nz_step() */
+    return 1;
 }
 
 void sb_save(const unsigned char *name)
@@ -305,6 +326,8 @@ void sb_save(const unsigned char *name)
         fail(err);
         return;
     }
+    /* the ring is still, so its peak is known before the first byte is written */
+    save_gain = st_normalise ? nz_gain(nz_peak(ring, n * 2u, 0u), nz_target(st_level)) : NZ_UNITY;
     save_total = save_left = n * 4u;
     save_at = (n < SB_FRAMES ? 0u : wpos) * 4u; /* oldest frame */
     put32(header + 4, 36u + save_total);
@@ -348,6 +371,9 @@ void sb_step(void)
         p = (const u32 *)(const void *)((const u8 *)ring + save_at);
         for (i = 0; i < n / 4u; i++) {
             ((u32 *)(void *)obuf)[i] = p[i];
+        }
+        if (save_gain != NZ_UNITY) {
+            nz_apply((short *)(void *)obuf, n / 2u, save_gain);
         }
         CACHE_WB((const void *)obuf, n, 0x7fffu, 1);
         if (write_all(obuf, n)) {

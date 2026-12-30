@@ -5,7 +5,7 @@
 
 #define ST_NP 0xFFu
 #define ST_NTAB 12u
-#define ST_NPARAM 86u
+#define ST_NPARAM 87u
 #define ST_VEC_PRESET_PAGE 4u /* VECTOR tab: engine presets list */
 
 /* tab picture ids (distinct from legacy PIC_*) */

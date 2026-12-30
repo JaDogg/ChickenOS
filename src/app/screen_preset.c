@@ -25,6 +25,13 @@ static void slot_label(u32 s)
     str_append_lim(line, (pf_used >> s) & 1u
                      ? (pf_slot_name[s][0] ? pf_slot_name[s] : "(NO NAME)") : "----",
                    LINE_END);
+    {
+        u32 n = str_len(line);
+
+        while (n > 0u && line[n - 1u] == '_') {
+            line[--n] = 0;
+        }
+    }
 }
 
 static void preset_foot(void *canvas, int y)

@@ -8,6 +8,7 @@
 #include "macro_synth.h"
 #include "name_edit.h"
 #include "skipback.h"
+#include "settings.h"
 #include "slice_ui.h"
 #include "smf.h"
 #include "smf_util.h"
@@ -40,11 +41,20 @@ static u32 load_u32(const u8 *p)
     return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
 }
 
+/* Leaving with a half-typed synth WAV name puts the old one back. */
+static void drop_unsaved_name(void)
+{
+    if (state == S_NAME && (name_owner == NAME_OWNER_SYNTH || name_owner == NAME_OWNER_SYNTH_FILE)) {
+        name_key(KEY_CANCEL);
+    }
+}
+
 static void fresh_entry_check(void)
 {
     u32 now = CLOCK_MS;
 
     if (now - last_draw_tick > 600u && last_draw_tick != 0u && magic == CHICKEN_INIT_MAGIC) {
+        drop_unsaved_name();
         if (ms_render.state == MS_R_RENDERING) {
             ms_render_abort();
         } else if (ms_render.state == MS_R_OVERWRITE_ASK) {
@@ -84,6 +94,7 @@ static void ensure_init(void)
     smf_init();
     ms_set_file_exists_fn(smf_file_exists);
     ui_synth_init();
+    st_load();
     magic = CHICKEN_INIT_MAGIC;
     CACHE_WBINV(PAYLOAD_BASE, PAYLOAD_CACHE_BYTES, CACHE_TYPE_ALL, 1);
 }
@@ -98,6 +109,7 @@ static void draw_menu(void *canvas)
         {ICON_SYNTH, "STK KIT",     "synth/WAV to scale", "to Pool/Kit .stk"},
         {ICON_SYNTH, "SKIPBACK",    "keep last 16 s",     "to Pool/Audio .wav"},
         {ICON_SYNTH, "BOUNCE",      "clip or scene",      "to Pool/Audio .wav"},
+        {ICON_DISK,  "SETTINGS",    "global options",     "normalise renders"},
         {ICON_INFO,  "INFORMATION", "versions + patches", "build info"},
 #ifdef DIAGNOSTIC_DEBUG
         {ICON_INFO,  "DIAG",        "device counters",    "key + pad hits"},
@@ -150,16 +162,13 @@ void draw_ask(void *canvas)
     ui_icon(ICON_WARN, 14, 36, G_HI);
     ui_text(launcher_text, canvas, "OVERWRITE?", 26, 34, G_HI);
     if (name_owner == NAME_OWNER_SMF || name_owner == NAME_OWNER_SMF_PART) {
-        line[0] = 0;
-        str_append_lim(line, name_owner == NAME_OWNER_SMF_PART ? (const char *)su_name : (const char *)smf_name_base, LINE_END);
-        str_append_lim(line, ".mid", LINE_END);
+        str_path_build_trim(line, "", name_owner == NAME_OWNER_SMF_PART ? (const char *)su_name : (const char *)smf_name_base,
+                            1u, ".mid");
         file = line;
     } else {
         file = ms_render.filename;
         if (ms_render.kit) {
-            line[0] = 0;
-            str_append_lim(line, (const char *)ms_render.name_base, LINE_END);
-            str_append_lim(line, ".stk", LINE_END);
+            str_path_build_trim(line, "", (const char *)ms_render.name_base, 0u, ".stk");
             file = line;
         }
     }
@@ -202,7 +211,7 @@ void ask_key(u32 bit)
 
         ms_overwrite_cancel();
         if (!kit) { /* the editor was not open before: CANCEL must restore this name */
-            name_edit_bind(ms_render.name_base, &ms_render.name_cursor, 1);
+            name_edit_bind(ms_render.synth_name, &ms_render.name_cursor, 1);
         }
         state = kit ? S_KITCFG : S_NAME;
     }
@@ -250,6 +259,9 @@ void menu_key(u32 bit)
     } else if (bit == KEY_OK) {
         if (menu_row == ROW_INFO) {
             state = S_INFO;
+        } else if (menu_row == ROW_SET) {
+            settings_enter();
+            state = S_SETTINGS;
         } else if (menu_row == ROW_SYNTH) {
             state = S_SYNTH;
             ms_audition_clear();
@@ -336,6 +348,8 @@ int c_draw(void *self, void *canvas)
         draw_skip(canvas);
     } else if (state == S_BOUNCE) {
         draw_bounce(canvas);
+    } else if (state == S_SETTINGS) {
+        draw_settings(canvas);
     }
     leave_n++;
     return 0;
@@ -393,6 +407,7 @@ static int key_event(void *self, void *ev)
         return ORIG_KEY(self, ev);
     }
     if (bit == KEY_HOME) {
+        drop_unsaved_name();
         if (state == S_SYNTH) {
             fx_audition_restore();
         }
@@ -507,6 +522,10 @@ static int key_event(void *self, void *ev)
         skip_key(bit);
         return 0;
     }
+    if (state == S_SETTINGS) {
+        settings_key(bit);
+        return 0;
+    }
     if (state == S_NAME) {
         name_key(bit);
         return 0;
@@ -546,6 +565,10 @@ int c_knob(void *self, int encoder, int delta)
     }
     if (state == S_GEN && encoder == ENC_VALUE && delta != 0) {
         gen_value(delta);
+        return 0;
+    }
+    if (state == S_SETTINGS && encoder == ENC_VALUE && delta != 0) {
+        settings_value_turn(delta);
         return 0;
     }
     if (encoder == ENC_VALUE && delta != 0) {

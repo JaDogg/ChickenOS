@@ -42,9 +42,11 @@
  * scratch buffers, which caps their RAM use however long a block is. */
 #define MS_SUB_FRAMES 1024u
 #define MS_BLOCKS_PER_VISIT 2u /* 8192 frames per draw visit, as V1 */
-#define MS_SECS_MIN 1u
+#define MS_SECS_MIN 0u
 #define MS_SECS_MAX 127u
 #define MS_SECS_DEFAULT 2u
+#define MS_LEN_MS_STEP 10u /* rnd_ms counts 10 ms */
+#define MS_LEN_MS_MAX 99u
 #define MS_MAGIC 0x4D43524Fu /* "MCRo" — macro render magic */
 #define MS_CONFIG_SLOTS 4u /* one per VECTOR corner */
 #define MS_PAD_COUNT SMPLTREK_PAD_COUNT
@@ -168,7 +170,7 @@ typedef struct {
     u8 vec_mode;   /* 0 MORPH (blend one voice), 1 XFADE (up to four voices) */
     /* RENDER page */
     u8 rnd_pitch;  /* render pitch, MIDI note (last auditioned pad note) */
-    u8 rnd_secs;   /* 1-127 seconds */
+    u8 rnd_secs;   /* 0-127 seconds, rnd_ms added */
     u8 rnd_name;   /* quality: 0 HIFI, 1 MID, 2 LOFI */
     /* vector LFOs (sine, tempo synced, phase reset per note) */
     u8 vec_xdepth; /* signed, 64 = off */
@@ -177,6 +179,7 @@ typedef struct {
     u8 vec_yrate;
     u8 vec_xwave;  /* 0 SIN 1 TRI 2 SAW 3 RANDOM */
     u8 vec_ywave;
+    u8 rnd_ms;     /* 0-99: extra render length in 10 ms steps; last so old presets keep their layout */
 } ms_config_t;
 
 /* WV aliases: same bytes as the fm_* fields (ms_config_t keeps one field per byte). */
@@ -196,7 +199,7 @@ typedef struct {
 #define chip_duty_k fm_fdbk  /* PULSE duty (4 steps) */
 
 /* Number of blendable/mutable parameters: every u8 in the config above. */
-#define MS_PARAM_COUNT 86u
+#define MS_PARAM_COUNT 87u
 
 /* --- render states --- */
 enum {
@@ -279,7 +282,8 @@ typedef struct {
     u8 size_buf[4];
     char filename[13];  /* "MS_C4.wav" + NUL (8.3 + .wav) */
     char path[40];      /* "SmplTrek/Pool/Audio/" + 8-char base + ".wav" + NUL (33) */
-    u8 name_base[9];    /* editable 8-char base, NUL-terminated */
+    u8 name_base[9];    /* kit .stk name: editable 8-char base, NUL-terminated */
+    u8 synth_name[9];   /* synth .wav name, kept apart so the kit screen cannot change it */
     u8 name_cursor;     /* filename pane cursor 0-7 */
     u8 overwrite_ask;   /* 1 = popup is showing */
     char status[20];    /* status line the launcher draws ("RENDER 03/24", "DONE", "ERR") */
@@ -361,6 +365,7 @@ void ms_audition_mix(float *out_l, float *out_r, u32 frames);
 /* --- API: render to WAV (chunked, V1's state machine generalised) --- */
 void ms_render_init(void);
 void ms_render_arm_defaults(void);
+void ms_render_apply_name(void); /* filename and path from synth_name */
 /* Build the default filename for a pitch: "MS_C4.wav" (S = sharp). */
 /* Start an export: arms the job and, if the file exists, raises the
  * overwrite popup (state MS_R_OVERWRITE_ASK) instead of writing. */

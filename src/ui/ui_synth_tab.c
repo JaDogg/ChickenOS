@@ -33,7 +33,7 @@ const stab_t STABS[ST_NTAB] = {
                           R4(PI_ALFO_WAVE,PI_ALFO_RATE,PI_ALFO_DEPTH,PI_ALFO_DEST),
                           R4(PI_FLFO_WAVE,PI_FLFO_RATE,PI_FLFO_DEPTH,PI_FLFO_DEST),
                           R4(PI_MLFO_WAVE,PI_MLFO_RATE,PI_MLFO_DEPTH,PI_MLFO_DEST)}},
-    {"OUT", 1, SPIC_OUT, {R4(PI_RND_PITCH,PI_RND_SECS,PI_RND_NAME,NP), E4, E4}},
+    {"OUT", 1, SPIC_OUT, {R4(PI_RND_PITCH,PI_RND_SECS,PI_RND_NAME,PI_RND_MS), E4, E4}},
     {"PRESET", 1, SPIC_PRE, {E4}},
 };
 
@@ -60,6 +60,7 @@ const char PLAB[ST_NPARAM][5] = {
     [PI_RND_PITCH]="PTCH",[PI_RND_SECS]="LEN",[PI_RND_NAME]="QUAL",
     [PI_VEC_XDEPTH]="XDEP",[PI_VEC_XRATE]="XRAT",[PI_VEC_YDEPTH]="YDEP",[PI_VEC_YRATE]="YRAT",
     [PI_VEC_XWAVE]="XWAV",[PI_VEC_YWAVE]="YWAV",
+    [PI_RND_MS]="MS",
 };
 
 const pmeta_t PMETA[ST_NPARAM] = {
@@ -87,6 +88,7 @@ const pmeta_t PMETA[ST_NPARAM] = {
     [PI_VEC_XDEPTH]={K_SIGNED,0},[PI_VEC_XRATE]={K_LFORATE,0},
     [PI_VEC_YDEPTH]={K_SIGNED,0},[PI_VEC_YRATE]={K_LFORATE,0},
     [PI_VEC_XWAVE]={K_ENUM,12},[PI_VEC_YWAVE]={K_ENUM,12},
+    [PI_RND_MS]={K_CSEC,0},
 };
 
 /* enum tables keyed by PMETA.arg (engine truth, macro_synth.h) */
@@ -218,6 +220,7 @@ u8 synth_pmax(int pi)
     if (k == K_ENUM) return ENUMS[pmeta_of(pi).arg].maxv;
     if (k == K_SLOT) return PF_PICKS - 1u;
     if (k == K_ONOFF) return 1;
+    if (k == K_CSEC) return MS_LEN_MS_MAX;
     return 127;
 }
 

@@ -26,6 +26,7 @@ static u32 began SEC_DATA;
 static u32 bn_deadline SEC_DATA;
 static Bs stream SEC_DATA;
 static BlSaved saved SEC_DATA;
+static nz_job_t job SEC_DATA = {0};
 
 /* mute byte of a track: per-type block, 52 bytes a track */
 static volatile u8 *mute_byte(u32 t)
@@ -123,6 +124,9 @@ unsigned bn_percent(void)
     if (bn_phase == BN_IDLE) {
         return 0u;
     }
+    if (bn_phase == BN_NORM) {
+        return nz_percent(&job);
+    }
     return bn_phase == BN_SAVE
                ? bs_percent(&stream)
                : (stream.skipped + stream.wr) / ((stream.lead + stream.total) / 100u + 1u);
@@ -193,6 +197,14 @@ static void finish(const char *why)
     bn_phase = BN_IDLE;
 }
 
+static const char *result(unsigned st)
+{
+    return st == BS_DONE ? "SAVED TO Pool/Audio"
+         : st == BS_SILENT ? "EMPTY"
+         : st == BS_OVERRUN ? "CARD TOO SLOW"
+         : "WRITE ERR";
+}
+
 void bn_start(const unsigned char *name)
 {
     unsigned *ring;
@@ -228,19 +240,18 @@ void bn_start(const unsigned char *name)
     SCENE_PLAY(0, 1);
 }
 
-static const char *result(unsigned st)
-{
-    return st == BS_DONE ? "SAVED TO Pool/Audio"
-         : st == BS_SILENT ? "EMPTY"
-         : st == BS_OVERRUN ? "CARD TOO SLOW"
-         : "WRITE ERR";
-}
-
 void bn_step(void)
 {
     u32 st;
 
     if (bn_phase == BN_IDLE) {
+        return;
+    }
+    if (bn_phase == BN_NORM) {
+        st = nz_step(&job);
+        if (st != NZ_RUN) {
+            finish(st == NZ_DONE ? result(BS_DONE) : "NORMALISE ERR");
+        }
         return;
     }
     sb_rehook();
@@ -270,6 +281,11 @@ void bn_step(void)
         if (bn_phase == BN_REC) {
             silence_ui();
         }
+        if (st == BS_DONE && sb_file_normalise(&job, stream.total)) {
+            sb_stop(); /* gives the ring back */
+            bn_phase = BN_NORM;
+            return;
+        }
         finish(result(st));
     }
 }
@@ -280,6 +296,7 @@ void bn_abort(void)
         return;
     }
     bs_abort(&stream);
+    nz_abort(&job);
     if (bn_phase == BN_REC) {
         silence_ui();
     }

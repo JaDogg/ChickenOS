@@ -3,6 +3,7 @@
 #define SKIPBACK_H
 
 #include "bounce_stream.h"
+#include "normalise.h"
 
 #define SB_RATE 48000u
 #define SB_SECS 16u
@@ -33,6 +34,9 @@ void sb_hold_hint(void); /* REC with no audio yet (stay in REC) */
 unsigned *sb_lend(void);
 void sb_feed(Bs *stream);
 const BsIo *sb_file_io(const unsigned char *name); /* Pool/Audio/<name>.wav */
+/* NORMALISE ON: a closed bounce file is left under its temp name; this hands it
+ * to `job` (1), else there is nothing left to do (0). */
+int sb_file_normalise(nz_job_t *job, unsigned frames);
 int sb_name_taken(const unsigned char *name);       /* 8 chars, '_' padded */
 
 #endif

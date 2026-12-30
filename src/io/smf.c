@@ -141,6 +141,7 @@ void smf_pick_init(void)
     smf_src_kind = k;
     smf_src_seq = q;
     smf_src_notes = seq_note_count(k, q);
+    smf_name_default();
 }
 
 void smf_pick_move(int dkind, int dseq)
@@ -159,6 +160,9 @@ void smf_pick_move(int dkind, int dseq)
         smf_src_seq = (smf_src_seq + (dseq > 0 ? 1u : SEQ_COUNT - 1u)) % SEQ_COUNT;
     }
     smf_src_notes = seq_note_count(smf_src_kind, smf_src_seq);
+    /* the name shown is this clip's, and the last clip's "WROTE" is not */
+    smf_name_default();
+    set_status("SMF IDLE");
 }
 
 static int write_seq(void)

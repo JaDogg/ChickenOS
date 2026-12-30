@@ -6,13 +6,13 @@
 #include "preset_file.h"
 #include "synth_factory_presets.h"
 
-#define CHICKEN_BUILD "R43"
+#define CHICKEN_BUILD "R44"
 
 enum {
     S_MENU = 0, S_INFO, S_SYNTH, S_SMF, S_NAME, S_ASK, S_DIAG, S_KIT, S_KITCFG,
-    S_RES9, S_WAV, S_CORNER, S_SKIP, S_SLICE, S_BOUNCE, S_UTIL, S_GEN
+    S_RES9, S_WAV, S_CORNER, S_SKIP, S_SLICE, S_BOUNCE, S_UTIL, S_GEN, S_SETTINGS
 };
-enum { ROW_SYNTH = 0, ROW_SMF, ROW_UTIL, ROW_GEN, ROW_KIT, ROW_SKIP, ROW_BOUNCE, ROW_INFO, ROW_LAST, MENU_N };
+enum { ROW_SYNTH = 0, ROW_SMF, ROW_UTIL, ROW_GEN, ROW_KIT, ROW_SKIP, ROW_BOUNCE, ROW_SET, ROW_INFO, ROW_LAST, MENU_N };
 
 /* name_owner: which screen the name editor is naming for */
 enum {
@@ -24,7 +24,8 @@ enum {
     NAME_OWNER_SKIPBACK,
     NAME_OWNER_BOUNCE,
     NAME_OWNER_VECTOR_PRESET,
-    NAME_OWNER_SMF_PART       /* SMF UTIL / SMF GEN .mid */
+    NAME_OWNER_SMF_PART,      /* SMF UTIL / SMF GEN .mid */
+    NAME_OWNER_SYNTH_FILE     /* synth .wav name from OUT: saves the name, no render */
 };
 /* rows of the STK KIT setup screen; SAMPLE only exists with a WAV source */
 enum {
@@ -106,6 +107,11 @@ void skip_key(u32 bit);
 
 void draw_bounce(void *canvas);
 void bounce_key(u32 bit);
+
+void settings_enter(void);
+void draw_settings(void *canvas);
+void settings_key(u32 bit);
+void settings_value_turn(int delta);
 
 #ifdef DIAGNOSTIC_DEBUG
 void draw_diag(void *canvas);
